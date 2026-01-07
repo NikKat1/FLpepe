@@ -10,7 +10,7 @@ from aiogram.filters import Command
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
 # ================= НАСТРОЙКИ =================
-BOT_TOKEN = os.getenv("BOT_TOKEN") or "ВСТАВЬ_СЮДА_ТОКЕН"
+BOT_TOKEN = os.getenv("8555749676:AAEpbQjH3a7Hv8R9I5pXI2gVTyUdOtTSNQI") or "8555749676:AAEpbQjH3a7Hv8R9I5pXI2gVTyUdOtTSNQI"
 CHANNEL_USERNAME = "@nikkatfun"
 ADMIN_ID = 985545005
 
@@ -26,7 +26,7 @@ DONATE_COST = 10
 PAY_MIN = 1
 # ============================================
 
-if not BOT_TOKEN or "ВСТАВЬ_СЮДА" in BOT_TOKEN:
+if not BOT_TOKEN or "8555749676:AAEpbQjH3a7Hv8R9I5pXI2gVTyUdOtTSNQI" in BOT_TOKEN:
     raise RuntimeError("❌ Не задан BOT_TOKEN")
 
 bot = Bot(token=BOT_TOKEN)
