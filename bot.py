@@ -15,14 +15,18 @@ ADMIN_ID = 985545005
 
 DAILY_COOLDOWN = 24 * 60 * 60
 
+# ⚡ ЭНЕРГИЯ
 ENERGY_BASE = 20
-ENERGY_REGEN_SECONDS = 24 * 60 * 60
+ENERGY_REGEN_SECONDS = 24 * 60 * 60  # восстановление раз в сутки
 
 LISTEN_ENERGY_COST = 1
 RELEASE_ENERGY_COST = 3
 DONATE_COST = 10
 PAY_MIN = 1
 # ============================================
+
+if not BOT_TOKEN or "ВСТАВЬ_СЮДА" in BOT_TOKEN:
+    raise RuntimeError("❌ Не задан BOT_TOKEN")
 
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
@@ -59,23 +63,30 @@ CREATE TABLE IF NOT EXISTS tracks (
     rzt_score INTEGER DEFAULT NULL
 )
 """)
+
 conn.commit()
 
 # ================= УТИЛИТЫ ==================
-def now(): return int(time.time())
-def save(): conn.commit()
+def now():
+    return int(time.time())
 
-def get_display_name(tg_user):
+def save():
+    conn.commit()
+
+def get_display_name(tg_user: types.User):
     return (tg_user.full_name or "User").strip()
 
 def get_user(user_id, tg_user=None):
     cursor.execute("SELECT * FROM users WHERE user_id = ?", (user_id,))
     user = cursor.fetchone()
+
     name = get_display_name(tg_user) if tg_user else None
 
     if not user:
-        cursor.execute("INSERT INTO users (user_id, name, last_energy) VALUES (?, ?, ?)",
-                       (user_id, name, now()))
+        cursor.execute(
+            "INSERT INTO users (user_id, name, last_energy) VALUES (?, ?, ?)",
+            (user_id, name, now())
+        )
         save()
         return get_user(user_id, tg_user)
     else:
@@ -92,10 +103,16 @@ def energy_max_for(user):
 def regen_energy(user_id):
     user = get_user(user_id)
     max_e = energy_max_for(user)
-    if user[6] >= max_e: return
-    if now() - user[7] >= ENERGY_REGEN_SECONDS:
-        cursor.execute("UPDATE users SET energy = ?, last_energy = ? WHERE user_id = ?",
-                       (max_e, now(), user_id))
+
+    if user[6] >= max_e:
+        return
+
+    elapsed = now() - user[7]
+    if elapsed >= ENERGY_REGEN_SECONDS:
+        cursor.execute(
+            "UPDATE users SET energy = ?, last_energy = ? WHERE user_id = ?",
+            (max_e, now(), user_id)
+        )
         save()
 
 def spend_energy(user_id, amount):
@@ -108,27 +125,37 @@ def spend_energy(user_id, amount):
     save()
     return True, energy - amount
 
+def check_banned(user_id):
+    cursor.execute("SELECT is_banned FROM users WHERE user_id = ?", (user_id,))
+    return cursor.fetchone()[0] == 1
+
 async def check_subscribed(user_id):
     try:
-        m = await bot.get_chat_member(CHANNEL_USERNAME, user_id)
-        return m.status in ["member", "administrator", "creator"]
+        member = await bot.get_chat_member(CHANNEL_USERNAME, user_id)
+        return member.status in ["member", "administrator", "creator"]
     except:
         return False
 
-# ================= КНОПКИ МЕНЮ ==================
+# ================= МЕНЮ ==================
 def main_menu():
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton("🎤 Профиль", callback_data="menu_profile"),
-         InlineKeyboardButton("🎵 Трек", callback_data="menu_track")],
-        [InlineKeyboardButton("⚡ Энергия", callback_data="menu_energy"),
-         InlineKeyboardButton("🛒 Магазин", callback_data="menu_shop")],
-        [InlineKeyboardButton("🏷 Лейбл", callback_data="menu_label"),
-         InlineKeyboardButton("🏆 Топ", callback_data="menu_top")]
+        [
+            InlineKeyboardButton(text="🎤 Профиль", callback_data="menu_profile"),
+            InlineKeyboardButton(text="🎵 Трек", callback_data="menu_track")
+        ],
+        [
+            InlineKeyboardButton(text="⚡ Энергия", callback_data="menu_energy"),
+            InlineKeyboardButton(text="🛒 Магазин", callback_data="menu_shop")
+        ],
+        [
+            InlineKeyboardButton(text="🏷 Лейбл", callback_data="menu_label"),
+            InlineKeyboardButton(text="🏆 Топ", callback_data="menu_top")
+        ]
     ])
 
 def back_btn():
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton("⬅ Назад", callback_data="menu_main")]
+        [InlineKeyboardButton(text="⬅ Назад", callback_data="menu_main")]
     ])
 
 # ================= START ====================
@@ -154,7 +181,7 @@ async def me(message: types.Message):
         reply_markup=main_menu()
     )
 
-# ================= ОБРАБОТКА КНОПОК =================
+# ================= CALLBACK ====================
 @dp.callback_query()
 async def menu(call: types.CallbackQuery):
     uid = call.from_user.id
@@ -188,7 +215,7 @@ async def menu(call: types.CallbackQuery):
         await call.message.edit_text(
             f"⚡ *Энергия*\n\n"
             f"Текущая: {user[6]}/{energy_max_for(user)}\n"
-            f"Восстановление: раз в 24 часа\n",
+            f"Восстановление: раз в 24 часа",
             parse_mode="Markdown",
             reply_markup=back_btn()
         )
