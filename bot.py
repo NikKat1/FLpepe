@@ -8,7 +8,7 @@ from aiogram.filters import Command
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
 # ================= НАСТРОЙКИ =================
-TOKEN = "ТВОЙ_ТОКЕН_ОТ_BOTFATHER"
+TOKEN = "8555749676:AAEpbQjH3a7Hv8R9I5pXI2gVTyUdOtTSNQI"
 CHANNEL_USERNAME = "@nikkatfun"
 ADMIN_ID = 985545005
 
