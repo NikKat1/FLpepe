@@ -3,15 +3,19 @@ import os
 import sqlite3
 import random
 import time
+from contextlib import suppress
 
 from aiogram import Bot, Dispatcher, types
 from aiogram.filters import Command
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
 # ================= НАСТРОЙКИ =================
-BOT_TOKEN = os.getenv("8555749676:AAEpbQjH3a7Hv8R9I5pXI2gVTyUdOtTSNQI") or "8555749676:AAEpbQjH3a7Hv8R9I5pXI2gVTyUdOtTSNQI"
+BOT_TOKEN = os.getenv("BOT_TOKEN") or "ВСТАВЬ_СЮДА_ТОКЕН"
 CHANNEL_USERNAME = "@nikkatfun"
 ADMIN_ID = 985545005
+
+# ВИЗУАЛЬНЫЙ ЛЕЙБЛ ДЛЯ ВСЕХ (НЕ ВЛИЯЕТ НА ЭКОНОМИКУ)
+VISUAL_LABEL = "SMUSIF"
 
 DAILY_COOLDOWN = 24 * 60 * 60
 ENERGY_MAX = 10
@@ -195,6 +199,7 @@ async def me(message: types.Message):
     await message.answer(
         f"🎤 *Профиль*\n\n"
         f"👤 {user[1]}\n"
+        f"🏷 Лейбл: *{VISUAL_LABEL}*\n"
         f"💰 Баланс: {user[2]} FL$\n"
         f"⭐ Популярность: {user[3]}\n"
         f"🏆 Уровень: {user[4]}\n"
@@ -307,7 +312,6 @@ async def listen(call: types.CallbackQuery):
 
     artist_id = int(call.data.split("_")[1])
 
-    # роль producer: больше популярности
     fame_gain = 1
     cursor.execute("SELECT role FROM users WHERE user_id = ?", (artist_id,))
     role = cursor.fetchone()[0]
@@ -334,7 +338,6 @@ async def donate(call: types.CallbackQuery):
 
     artist_id = int(call.data.split("_")[1])
 
-    # роль artist: +5% к донату
     give = DONATE_COST
     cursor.execute("SELECT role FROM users WHERE user_id = ?", (artist_id,))
     role = cursor.fetchone()[0]
@@ -419,7 +422,7 @@ async def top(message: types.Message):
 
     text = "🏆 *ТОП АРТИСТОВ*\n\n"
     for i, r in enumerate(rows, start=1):
-        text += f"{i}. {r[0]} — ⭐ {r[2]} | 💰 {r[1]}\n"
+        text += f"{i}. {r[0]} [{VISUAL_LABEL}] — ⭐ {r[2]} | 💰 {r[1]}\n"
     await message.answer(text, parse_mode="Markdown")
 
 # ================= АДМИН-ПАНЕЛЬ =================
@@ -494,11 +497,18 @@ async def stats(message: types.Message):
         parse_mode="Markdown"
     )
 
-# ================= ЗАПУСК ====================
+# ================= ЗАПУСК (ЗАЩИТА ОТ SIGTERM / EVENT LOOP) ====================
 async def main():
-    await dp.start_polling(bot)
+    try:
+        await dp.start_polling(bot)
+    finally:
+        with suppress(Exception):
+            await bot.session.close()
+        with suppress(Exception):
+            conn.close()
 
 if __name__ == "__main__":
-    asyncio.run(main())
-if __name__ == "__main__":
-    asyncio.run(main())
+    try:
+        asyncio.run(main())
+    except (KeyboardInterrupt, SystemExit):
+        print("🛑 Bot stopped")
