@@ -6,6 +6,7 @@ import time
 
 from aiogram import Bot, Dispatcher, types
 from aiogram.filters import Command
+from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
 # ================= НАСТРОЙКИ =================
 BOT_TOKEN = os.getenv("BOT_TOKEN") or "8555749676:AAEpbQjH3a7Hv8R9I5pXI2gVTyUdOtTSNQI"
@@ -87,9 +88,6 @@ def get_user(user_id, tg_user=None):
             save()
         return user
 
-def energy_max_for(user):
-    return ENERGY_BASE
-
 def regen_energy(user_id):
     user = get_user(user_id)
     if user[6] >= ENERGY_BASE:
@@ -118,19 +116,32 @@ async def check_subscribed(user_id):
     except:
         return False
 
+# ================= КНОПКИ ==================
+def profile_keyboard():
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(text="🎵 Трек", callback_data="btn_track"),
+            InlineKeyboardButton(text="⚡ Энергия", callback_data="btn_energy")
+        ],
+        [
+            InlineKeyboardButton(text="🛒 Магазин", callback_data="btn_shop"),
+            InlineKeyboardButton(text="🏷 Лейбл", callback_data="btn_label")
+        ]
+    ])
+
 # ============ ХРАНЕНИЕ ПОСЛЕДНЕГО СООБЩЕНИЯ ============
 last_message = {}
 
-async def edit_or_send(message: types.Message, text: str):
+async def edit_or_send(message: types.Message, text: str, keyboard=None):
     uid = message.from_user.id
     if uid in last_message:
         try:
-            await last_message[uid].edit_text(text, parse_mode="Markdown")
+            await last_message[uid].edit_text(text, parse_mode="Markdown", reply_markup=keyboard)
             return
         except:
             pass
 
-    sent = await message.answer(text, parse_mode="Markdown")
+    sent = await message.answer(text, parse_mode="Markdown", reply_markup=keyboard)
     last_message[uid] = sent
 
 # ================= START ====================
@@ -150,8 +161,7 @@ async def start(message: types.Message):
         "🎧 *FL ПЕПЕ — Музыкальная экономика*\n\n"
         "Команды:\n"
         "/me — профиль\n"
-        "/energy — энергия\n"
-        "/daily — бонус\n\n"
+        "/energy — энергия\n\n"
         "🎵 Трек:\n"
         "/beat → /vocals → /arrange → /mix → /cover → /release\n\n"
         "/shop — магазин\n"
@@ -172,25 +182,56 @@ async def me(message: types.Message):
         f"⭐ Популярность: {user[3]}\n"
         f"⚡ Энергия: {user[6]}/{ENERGY_BASE}\n"
         f"🎭 Роль: {user[8]}\n"
-        f"🏷 Лейбл: {user[9] or '—'}\n\n"
-        "Команды снизу:\n"
-        "/energy /shop /label /beat"
+        f"🏷 Лейбл: {user[9] or '—'}",
+        keyboard=profile_keyboard()
     )
 
-# ================= ЭНЕРГИЯ ====================
-@dp.message(Command("energy"))
-async def energy(message: types.Message):
-    regen_energy(message.from_user.id)
-    user = get_user(message.from_user.id)
+# ================= CALLBACK (КНОПКИ) ====================
+@dp.callback_query()
+async def buttons(call: types.CallbackQuery):
+    uid = call.from_user.id
 
-    await edit_or_send(
-        message,
-        f"⚡ *Энергия*\n\n"
-        f"{user[6]}/{ENERGY_BASE}\n"
-        "Восстановление: раз в сутки\n\n"
-        "Команды:\n"
-        "/me /beat /shop"
-    )
+    if call.data == "btn_track":
+        await call.message.edit_text(
+            "🎵 *Создание трека*\n\n"
+            "/beat → /vocals → /arrange → /mix → /cover → /release",
+            parse_mode="Markdown",
+            reply_markup=profile_keyboard()
+        )
+
+    elif call.data == "btn_energy":
+        user = get_user(uid)
+        await call.message.edit_text(
+            f"⚡ *Энергия*\n\n"
+            f"{user[6]}/{ENERGY_BASE}\n"
+            "Восстановление: 1 раз в сутки",
+            parse_mode="Markdown",
+            reply_markup=profile_keyboard()
+        )
+
+    elif call.data == "btn_shop":
+        await call.message.edit_text(
+            "🛒 *Магазин*\n\n"
+            "🎤 /buy artist — 500 FL$\n"
+            "🎧 /buy producer — 1000 FL$\n"
+            "👑 /buy label — 3000 FL$\n",
+            parse_mode="Markdown",
+            reply_markup=profile_keyboard()
+        )
+
+    elif call.data == "btn_label":
+        user = get_user(uid)
+        await call.message.edit_text(
+            f"🏷 *Лейбл*\n\n"
+            f"Текущий: {user[9] or '—'}\n\n"
+            "Чтобы задать свой:\n"
+            "/label MyLabel\n"
+            "Нужна роль label",
+            parse_mode="Markdown",
+            reply_markup=profile_keyboard()
+        )
+
+    await call.answer()
 
 # ================= ТРЕК ====================
 @dp.message(Command("beat"))
@@ -200,11 +241,7 @@ async def beat(message: types.Message):
         (message.from_user.id, "beat")
     )
     save()
-
-    await edit_or_send(
-        message,
-        "🎼 *Бит создан!*\n\nСледующий шаг:\n/vocals"
-    )
+    await edit_or_send(message, "🎼 *Бит создан!*\n\nДалее: /vocals")
 
 @dp.message(Command("vocals"))
 async def vocals(message: types.Message):
@@ -216,8 +253,7 @@ async def vocals(message: types.Message):
 
     cursor.execute("UPDATE tracks SET stage = ? WHERE user_id = ?", ("vocals", message.from_user.id))
     save()
-
-    await edit_or_send(message, "🎤 *Вокал записан!*\n\nДалее:\n/arrange")
+    await edit_or_send(message, "🎤 *Вокал записан!*\n\nДалее: /arrange")
 
 @dp.message(Command("arrange"))
 async def arrange(message: types.Message):
@@ -229,8 +265,7 @@ async def arrange(message: types.Message):
 
     cursor.execute("UPDATE tracks SET stage = ? WHERE user_id = ?", ("arrange", message.from_user.id))
     save()
-
-    await edit_or_send(message, "🎼 *Аранжировка готова!*\n\nДалее:\n/mix")
+    await edit_or_send(message, "🎼 *Аранжировка готова!*\n\nДалее: /mix")
 
 @dp.message(Command("mix"))
 async def mix(message: types.Message):
@@ -242,8 +277,7 @@ async def mix(message: types.Message):
 
     cursor.execute("UPDATE tracks SET stage = ? WHERE user_id = ?", ("mix", message.from_user.id))
     save()
-
-    await edit_or_send(message, "🎛 *Сведение готово!*\n\nДалее:\n/cover")
+    await edit_or_send(message, "🎛 *Сведение готово!*\n\nДалее: /cover")
 
 @dp.message(Command("cover"))
 async def cover(message: types.Message):
@@ -255,8 +289,7 @@ async def cover(message: types.Message):
 
     cursor.execute("UPDATE tracks SET stage = ? WHERE user_id = ?", ("cover", message.from_user.id))
     save()
-
-    await edit_or_send(message, "🖼 *Обложка готова!*\n\nДалее:\n/release")
+    await edit_or_send(message, "🖼 *Обложка готова!*\n\nДалее: /release")
 
 @dp.message(Command("release"))
 async def release(message: types.Message):
