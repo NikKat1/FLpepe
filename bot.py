@@ -1,5 +1,4 @@
 import asyncio
-import os
 import sqlite3
 import random
 import time
@@ -10,14 +9,11 @@ from aiogram.filters import Command
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
 # ================= НАСТРОЙКИ =================
-BOT_TOKEN = os.getenv("BOT_API_TOKEN")
-if not BOT_TOKEN:
-    raise RuntimeError("❌ Не задан BOT_API_TOKEN")
-
+BOT_TOKEN = "ВСТАВЬ_СЮДА_СВОЙ_ТОКЕН"
 CHANNEL_USERNAME = "@nikkatfun"
 ADMIN_ID = 985545005
 
-VISUAL_LABEL = "SMUSIF"   # чисто визуально
+VISUAL_LABEL = "SMUSIF"
 
 DAILY_COOLDOWN = 24 * 60 * 60
 ENERGY_MAX = 10
@@ -33,10 +29,7 @@ bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
 
 # ================= БАЗА =====================
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-DB_PATH = os.path.join(BASE_DIR, "flpepe.db")
-
-conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+conn = sqlite3.connect("flpepe.db", check_same_thread=False)
 cursor = conn.cursor()
 
 cursor.execute("""
@@ -143,7 +136,7 @@ async def check_subscribed(user_id):
     except:
         return False
 
-# ================= ГАРАНТ СОХРАНЕНИЯ =================
+# ================= АВТО-СОЗДАНИЕ ПОЛЬЗОВАТЕЛЯ =================
 @dp.message()
 async def ensure_user(message: types.Message):
     get_user(message.from_user.id, message.from_user)
@@ -153,7 +146,6 @@ async def ensure_user(message: types.Message):
 async def start(message: types.Message):
     get_user(message.from_user.id, message.from_user)
 
-    # подписка только в ЛС
     if is_private(message) and not await check_subscribed(message.from_user.id):
         kb = InlineKeyboardMarkup(
             inline_keyboard=[
@@ -176,7 +168,7 @@ async def start(message: types.Message):
         "/beat → /melody → /mix → /release — создать трек\n"
         "/pay @user 100 — перевод\n"
         "/shop — магазин\n"
-        "/buy <artist|producer|label>\n"
+        "/buy artist|producer|label\n"
         "/top — топ\n"
         "/energy — энергия\n",
         parse_mode="Markdown"
@@ -314,7 +306,7 @@ async def listen(call: types.CallbackQuery):
 
     artist_id = int(call.data.split("_")[1])
 
-    fame_gain = 1  # КАК РАНЬШЕ: фиксированное увеличение
+    fame_gain = 1
     cursor.execute("SELECT role FROM users WHERE user_id = ?", (artist_id,))
     role = cursor.fetchone()[0]
     if role == "producer":
@@ -390,8 +382,8 @@ async def pay(message: types.Message):
 async def shop(message: types.Message):
     await message.answer(
         "🛒 *Магазин FL Пепе*\n\n"
-        "🎤 /buy artist — 500 FL$ (донаты +5%)\n"
-        "🎧 /buy producer — 1000 FL$ (прослушивания дают больше ⭐)\n"
+        "🎤 /buy artist — 500 FL$\n"
+        "🎧 /buy producer — 1000 FL$\n"
         "👑 /buy label — 3000 FL$",
         parse_mode="Markdown"
     )
@@ -433,10 +425,10 @@ async def admin(message: types.Message):
     if message.from_user.id != ADMIN_ID: return
     await message.answer(
         "👑 *Админ-панель*\n\n"
-        "/ban @user — забанить\n"
-        "/unban @user — разбанить\n"
-        "/addmoney @user 1000 — выдать деньги\n"
-        "/stats — статистика",
+        "/ban @user\n"
+        "/unban @user\n"
+        "/addmoney @user 1000\n"
+        "/stats",
         parse_mode="Markdown"
     )
 
