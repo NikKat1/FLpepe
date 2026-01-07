@@ -63,7 +63,6 @@ CREATE TABLE IF NOT EXISTS tracks (
     rzt_score INTEGER DEFAULT NULL
 )
 """)
-
 conn.commit()
 
 # ================= УТИЛИТЫ ==================
@@ -79,7 +78,6 @@ def get_display_name(tg_user: types.User):
 def get_user(user_id, tg_user=None):
     cursor.execute("SELECT * FROM users WHERE user_id = ?", (user_id,))
     user = cursor.fetchone()
-
     name = get_display_name(tg_user) if tg_user else None
 
     if not user:
@@ -103,12 +101,9 @@ def energy_max_for(user):
 def regen_energy(user_id):
     user = get_user(user_id)
     max_e = energy_max_for(user)
-
     if user[6] >= max_e:
         return
-
-    elapsed = now() - user[7]
-    if elapsed >= ENERGY_REGEN_SECONDS:
+    if now() - user[7] >= ENERGY_REGEN_SECONDS:
         cursor.execute(
             "UPDATE users SET energy = ?, last_energy = ? WHERE user_id = ?",
             (max_e, now(), user_id)
@@ -125,37 +120,24 @@ def spend_energy(user_id, amount):
     save()
     return True, energy - amount
 
-def check_banned(user_id):
-    cursor.execute("SELECT is_banned FROM users WHERE user_id = ?", (user_id,))
-    return cursor.fetchone()[0] == 1
-
 async def check_subscribed(user_id):
     try:
-        member = await bot.get_chat_member(CHANNEL_USERNAME, user_id)
-        return member.status in ["member", "administrator", "creator"]
+        m = await bot.get_chat_member(CHANNEL_USERNAME, user_id)
+        return m.status in ["member", "administrator", "creator"]
     except:
         return False
 
-# ================= МЕНЮ ==================
-def main_menu():
+# ================= КНОПКИ (БЕЗ МЕНЮ) =================
+def profile_buttons():
     return InlineKeyboardMarkup(inline_keyboard=[
         [
-            InlineKeyboardButton(text="🎤 Профиль", callback_data="menu_profile"),
-            InlineKeyboardButton(text="🎵 Трек", callback_data="menu_track")
+            InlineKeyboardButton(text="🎵 Трек", callback_data="btn_track"),
+            InlineKeyboardButton(text="⚡ Энергия", callback_data="btn_energy")
         ],
         [
-            InlineKeyboardButton(text="⚡ Энергия", callback_data="menu_energy"),
-            InlineKeyboardButton(text="🛒 Магазин", callback_data="menu_shop")
-        ],
-        [
-            InlineKeyboardButton(text="🏷 Лейбл", callback_data="menu_label"),
-            InlineKeyboardButton(text="🏆 Топ", callback_data="menu_top")
+            InlineKeyboardButton(text="🛒 Магазин", callback_data="btn_shop"),
+            InlineKeyboardButton(text="🏷 Лейбл", callback_data="btn_label")
         ]
-    ])
-
-def back_btn():
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="⬅ Назад", callback_data="menu_main")]
     ])
 
 # ================= START ====================
@@ -163,104 +145,76 @@ def back_btn():
 async def start(message: types.Message):
     get_user(message.from_user.id, message.from_user)
     if not await check_subscribed(message.from_user.id):
-        await message.answer(f"🔒 Подпишись на {CHANNEL_USERNAME} и снова напиши /start")
+        await message.answer(
+            f"🔒 Подпишись на {CHANNEL_USERNAME}\n"
+            "После подписки напиши /start ещё раз."
+        )
         return
-    await message.answer("🎧 *FL ПЕПЕ*\nОткрой меню: /me", parse_mode="Markdown")
 
-# ================= ГЛАВНОЕ МЕНЮ ====================
+    await message.answer(
+        "🎧 *FL ПЕПЕ — Музыкальная экономика*\n\n"
+        "/me — профиль\n"
+        "/daily — бонус\n"
+        "/energy — энергия\n\n"
+        "🎵 Трек:\n"
+        "/beat → /vocals → /arrange → /mix → /cover → /release\n\n"
+        "/shop — магазин\n"
+        "/label — лейбл\n",
+        parse_mode="Markdown"
+    )
+
+# ================= ПРОФИЛЬ ====================
 @dp.message(Command("me"))
 async def me(message: types.Message):
     user = get_user(message.from_user.id, message.from_user)
     regen_energy(message.from_user.id)
 
     await message.answer(
-        f"🎛 *FL ПЕПЕ — Панель управления*\n\n"
+        f"🎤 *Профиль*\n\n"
         f"👤 {user[1]}\n"
-        f"💰 {user[2]} FL$ | ⭐ {user[3]} | ⚡ {user[6]}/{energy_max_for(user)}",
+        f"💰 Баланс: {user[2]} FL$\n"
+        f"⭐ Популярность: {user[3]}\n"
+        f"⚡ Энергия: {user[6]}/{energy_max_for(user)}\n"
+        f"🎭 Роль: {user[9]}\n"
+        f"🏷 Лейбл: {user[10] or '—'}",
         parse_mode="Markdown",
-        reply_markup=main_menu()
+        reply_markup=profile_buttons()
     )
 
-# ================= CALLBACK ====================
+# ================= КНОПКИ ====================
 @dp.callback_query()
-async def menu(call: types.CallbackQuery):
-    uid = call.from_user.id
-    user = get_user(uid)
-
-    if call.data == "menu_main":
-        await call.message.edit_text(
-            f"🎛 *FL ПЕПЕ — Панель управления*\n\n"
-            f"👤 {user[1]}\n"
-            f"💰 {user[2]} FL$ | ⭐ {user[3]} | ⚡ {user[6]}/{energy_max_for(user)}",
-            parse_mode="Markdown",
-            reply_markup=main_menu()
+async def buttons(call: types.CallbackQuery):
+    if call.data == "btn_track":
+        await call.message.answer(
+            "🎵 *Создание трека*\n\n"
+            "/beat → /vocals → /arrange → /mix → /cover → /release",
+            parse_mode="Markdown"
         )
 
-    elif call.data == "menu_profile":
-        await call.message.edit_text(
-            f"🎤 *Профиль*\n\n"
-            f"👤 {user[1]}\n"
-            f"💰 Баланс: {user[2]} FL$\n"
-            f"⭐ Популярность: {user[3]}\n"
+    elif call.data == "btn_energy":
+        user = get_user(call.from_user.id)
+        await call.message.answer(
             f"⚡ Энергия: {user[6]}/{energy_max_for(user)}\n"
-            f"🎭 Роль: {user[9]}\n"
-            f"🏷 Лейбл: {user[10] or '—'}",
-            parse_mode="Markdown",
-            reply_markup=back_btn()
+            "Восстановление: 1 раз в сутки"
         )
 
-    elif call.data == "menu_energy":
-        regen_energy(uid)
-        user = get_user(uid)
-        await call.message.edit_text(
-            f"⚡ *Энергия*\n\n"
-            f"Текущая: {user[6]}/{energy_max_for(user)}\n"
-            f"Восстановление: раз в 24 часа",
-            parse_mode="Markdown",
-            reply_markup=back_btn()
-        )
-
-    elif call.data == "menu_shop":
-        await call.message.edit_text(
+    elif call.data == "btn_shop":
+        await call.message.answer(
             "🛒 *Магазин*\n\n"
             "🎤 /buy artist — 500 FL$\n"
             "🎧 /buy producer — 1000 FL$\n"
             "👑 /buy label — 3000 FL$\n"
             "⚡ /buy energy — 2000 FL$ (+5 энергии)",
-            parse_mode="Markdown",
-            reply_markup=back_btn()
+            parse_mode="Markdown"
         )
 
-    elif call.data == "menu_label":
-        await call.message.edit_text(
-            f"🏷 *Лейбл*\n\n"
-            f"Текущий: {user[10] or '—'}\n\n"
+    elif call.data == "btn_label":
+        user = get_user(call.from_user.id)
+        await call.message.answer(
+            f"🏷 Текущий лейбл: {user[10] or '—'}\n\n"
             "Чтобы задать свой:\n"
-            "`/label MyLabel`\n"
-            "Требуется роль *label*",
-            parse_mode="Markdown",
-            reply_markup=back_btn()
-        )
-
-    elif call.data == "menu_top":
-        cursor.execute("SELECT name, fame FROM users ORDER BY fame DESC LIMIT 5")
-        rows = cursor.fetchall()
-        text = "🏆 *ТОП АРТИСТОВ*\n\n"
-        for i, r in enumerate(rows, 1):
-            text += f"{i}. {r[0]} — ⭐ {r[1]}\n"
-        await call.message.edit_text(text, parse_mode="Markdown", reply_markup=back_btn())
-
-    elif call.data == "menu_track":
-        cursor.execute("SELECT stage FROM tracks WHERE user_id = ?", (uid,))
-        t = cursor.fetchone()
-        stage = t[0] if t else "нет проекта"
-        await call.message.edit_text(
-            f"🎵 *Создание трека*\n\n"
-            f"Текущий этап: *{stage}*\n\n"
-            "Последовательность:\n"
-            "`/beat → /vocals → /arrange → /mix → /cover → /release`",
-            parse_mode="Markdown",
-            reply_markup=back_btn()
+            "/label MyLabel\n"
+            "Нужна роль label"
         )
 
     await call.answer()
