@@ -12,15 +12,17 @@ from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 # ================= НАСТРОЙКИ =================
 BOT_TOKEN = os.getenv("BOT_API_TOKEN")
 if not BOT_TOKEN:
-    raise RuntimeError("❌ Не задан BOT_API_TOKEN в BotHost")
+    raise RuntimeError("❌ Не задан BOT_API_TOKEN")
 
 CHANNEL_USERNAME = "@nikkatfun"
 ADMIN_ID = 985545005
-VISUAL_LABEL = "SMUSIF"
+
+VISUAL_LABEL = "SMUSIF"   # чисто визуально
 
 DAILY_COOLDOWN = 24 * 60 * 60
 ENERGY_MAX = 10
 ENERGY_REGEN_SECONDS = 60 * 60
+
 LISTEN_ENERGY_COST = 1
 RELEASE_ENERGY_COST = 3
 DONATE_COST = 10
@@ -151,6 +153,7 @@ async def ensure_user(message: types.Message):
 async def start(message: types.Message):
     get_user(message.from_user.id, message.from_user)
 
+    # подписка только в ЛС
     if is_private(message) and not await check_subscribed(message.from_user.id):
         kb = InlineKeyboardMarkup(
             inline_keyboard=[
@@ -191,6 +194,7 @@ async def check_sub(call: types.CallbackQuery):
 async def me(message: types.Message):
     if check_banned(message.from_user.id):
         return
+
     user = get_user(message.from_user.id, message.from_user)
     regen_energy(message.from_user.id)
 
@@ -217,16 +221,14 @@ async def energy(message: types.Message):
 async def daily(message: types.Message):
     if check_banned(message.from_user.id):
         return
+
     user = get_user(message.from_user.id, message.from_user)
 
     if now() - user[5] < DAILY_COOLDOWN:
         await message.answer("⏳ Бонус уже получен.")
         return
 
-    base = random.randint(50, 150)
-    bonus = 1.1 if user[9] == "label" else 1
-    reward = int(base * bonus)
-
+    reward = random.randint(50, 150)
     cursor.execute(
         "UPDATE users SET balance = balance + ?, last_daily = ? WHERE user_id = ?",
         (reward, now(), message.from_user.id)
@@ -249,6 +251,7 @@ async def beat(message: types.Message):
 @dp.message(Command("melody"))
 async def melody(message: types.Message):
     if check_banned(message.from_user.id): return
+
     cursor.execute("SELECT stage FROM tracks WHERE user_id = ?", (message.from_user.id,))
     t = cursor.fetchone()
     if not t or t[0] != "beat":
@@ -261,6 +264,7 @@ async def melody(message: types.Message):
 @dp.message(Command("mix"))
 async def mix(message: types.Message):
     if check_banned(message.from_user.id): return
+
     cursor.execute("SELECT stage FROM tracks WHERE user_id = ?", (message.from_user.id,))
     t = cursor.fetchone()
     if not t or t[0] != "melody":
@@ -310,7 +314,7 @@ async def listen(call: types.CallbackQuery):
 
     artist_id = int(call.data.split("_")[1])
 
-    fame_gain = 1
+    fame_gain = 1  # КАК РАНЬШЕ: фиксированное увеличение
     cursor.execute("SELECT role FROM users WHERE user_id = ?", (artist_id,))
     role = cursor.fetchone()[0]
     if role == "producer":
@@ -388,7 +392,7 @@ async def shop(message: types.Message):
         "🛒 *Магазин FL Пепе*\n\n"
         "🎤 /buy artist — 500 FL$ (донаты +5%)\n"
         "🎧 /buy producer — 1000 FL$ (прослушивания дают больше ⭐)\n"
-        "👑 /buy label — 3000 FL$ (daily +10%)",
+        "👑 /buy label — 3000 FL$",
         parse_mode="Markdown"
     )
 
