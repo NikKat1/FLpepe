@@ -10,29 +10,31 @@ from aiogram.filters import Command
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
 # ================= НАСТРОЙКИ =================
-BOT_TOKEN = os.getenv("8555749676:AAEpbQjH3a7Hv8R9I5pXI2gVTyUdOtTSNQI") or "8555749676:AAEpbQjH3a7Hv8R9I5pXI2gVTyUdOtTSNQI"
+# В BotHost используется переменная BOT_API_TOKEN
+BOT_TOKEN = os.getenv("BOT_API_TOKEN")
+
+if not BOT_TOKEN:
+    raise RuntimeError("❌ Не задан BOT_API_TOKEN в переменных окружения")
+
 CHANNEL_USERNAME = "@nikkatfun"
 ADMIN_ID = 985545005
 
-# ВИЗУАЛЬНЫЙ ЛЕЙБЛ ДЛЯ ВСЕХ (НЕ ВЛИЯЕТ НА ЭКОНОМИКУ)
+# ВИЗУАЛЬНЫЙ ЛЕЙБЛ ДЛЯ ВСЕХ
 VISUAL_LABEL = "SMUSIF"
 
 DAILY_COOLDOWN = 24 * 60 * 60
 ENERGY_MAX = 10
-ENERGY_REGEN_SECONDS = 60 * 60   # +1 энергия в час
+ENERGY_REGEN_SECONDS = 60 * 60
 LISTEN_ENERGY_COST = 1
 RELEASE_ENERGY_COST = 3
 DONATE_COST = 10
 PAY_MIN = 1
 # ============================================
 
-if not BOT_TOKEN or "ВСТАВЬ_СЮДА" in BOT_TOKEN:
-    raise RuntimeError("❌ Не задан BOT_TOKEN")
-
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
 
-# ================= БАЗА (ПОСТОЯННЫЙ ФАЙЛ) =====================
+# ================= БАЗА =====================
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.path.join(BASE_DIR, "flpepe.db")
 
@@ -71,8 +73,11 @@ def now():
 def save():
     conn.commit()
 
+def is_private(message: types.Message):
+    return message.chat.type == "private"
+
 def get_display_name(tg_user: types.User):
-    return (tg_user.full_name or "User").strip()  # имя без @
+    return (tg_user.full_name or "User").strip()
 
 def get_user(user_id, tg_user=None):
     cursor.execute("SELECT * FROM users WHERE user_id = ?", (user_id,))
@@ -90,7 +95,6 @@ def get_user(user_id, tg_user=None):
         save()
         return get_user(user_id, tg_user)
     else:
-        # 🔄 автообновление имени
         if name and user[1] != name:
             cursor.execute("UPDATE users SET name = ? WHERE user_id = ?", (name, user_id))
             save()
@@ -143,7 +147,7 @@ async def check_subscribed(user_id):
     except:
         return False
 
-# ================= ГАРАНТ СОХРАНЕНИЯ ПРИ ЛЮБОМ СООБЩЕНИИ =================
+# ================= ГАРАНТ СОХРАНЕНИЯ =================
 @dp.message()
 async def ensure_user(message: types.Message):
     get_user(message.from_user.id, message.from_user)
@@ -153,7 +157,7 @@ async def ensure_user(message: types.Message):
 async def start(message: types.Message):
     get_user(message.from_user.id, message.from_user)
 
-    if not await check_subscribed(message.from_user.id):
+    if is_private(message) and not await check_subscribed(message.from_user.id):
         kb = InlineKeyboardMarkup(
             inline_keyboard=[
                 [InlineKeyboardButton(text="✅ Подписаться", url=f"https://t.me/{CHANNEL_USERNAME.strip('@')}")],
@@ -240,7 +244,7 @@ async def daily(message: types.Message):
 @dp.message(Command("beat"))
 async def beat(message: types.Message):
     if check_banned(message.from_user.id): return
-    if not await check_subscribed(message.from_user.id):
+    if is_private(message) and not await check_subscribed(message.from_user.id):
         await start(message); return
 
     cursor.execute("INSERT OR REPLACE INTO tracks (user_id, stage) VALUES (?, ?)",
@@ -276,7 +280,7 @@ async def mix(message: types.Message):
 @dp.message(Command("release"))
 async def release(message: types.Message):
     if check_banned(message.from_user.id): return
-    if not await check_subscribed(message.from_user.id):
+    if is_private(message) and not await check_subscribed(message.from_user.id):
         await start(message); return
 
     ok, left = spend_energy(message.from_user.id, RELEASE_ENERGY_COST)
@@ -303,7 +307,7 @@ async def listen(call: types.CallbackQuery):
     uid = call.from_user.id
     if check_banned(uid):
         await call.answer("⛔ Ты заблокирован.", show_alert=True); return
-    if not await check_subscribed(uid):
+    if call.message.chat.type == "private" and not await check_subscribed(uid):
         await call.answer("🔒 Подпишись на канал.", show_alert=True); return
 
     ok, _ = spend_energy(uid, LISTEN_ENERGY_COST)
@@ -329,7 +333,7 @@ async def donate(call: types.CallbackQuery):
     uid = call.from_user.id
     if check_banned(uid):
         await call.answer("⛔ Ты заблокирован.", show_alert=True); return
-    if not await check_subscribed(uid):
+    if call.message.chat.type == "private" and not await check_subscribed(uid):
         await call.answer("🔒 Подпишись на канал.", show_alert=True); return
 
     user = get_user(uid)
@@ -355,7 +359,7 @@ async def donate(call: types.CallbackQuery):
 @dp.message(Command("pay"))
 async def pay(message: types.Message):
     if check_banned(message.from_user.id): return
-    if not await check_subscribed(message.from_user.id):
+    if is_private(message) and not await check_subscribed(message.from_user.id):
         await start(message); return
 
     args = message.text.split()
@@ -497,7 +501,7 @@ async def stats(message: types.Message):
         parse_mode="Markdown"
     )
 
-# ================= ЗАПУСК (ЗАЩИТА ОТ SIGTERM / EVENT LOOP) ====================
+# ================= ЗАПУСК ====================
 async def main():
     try:
         await dp.start_polling(bot)
