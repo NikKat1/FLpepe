@@ -16,9 +16,11 @@ DAILY_COOLDOWN = 24 * 60 * 60
 
 # ⚡ ЭНЕРГИЯ
 ENERGY_BASE = 20
-ENERGY_REGEN_SECONDS = 24 * 60 * 60  # раз в сутки
+ENERGY_REGEN_SECONDS = 24 * 60 * 60
 
 RELEASE_ENERGY_COST = 3
+BATTLE_REWARD = 200
+BATTLE_FAME = 5
 # ============================================
 
 if not BOT_TOKEN or "ВСТАВЬ_СЮДА" in BOT_TOKEN:
@@ -54,6 +56,14 @@ CREATE TABLE IF NOT EXISTS tracks (
     user_id INTEGER PRIMARY KEY,
     stage TEXT,
     rzt_score INTEGER DEFAULT NULL
+)
+""")
+
+cursor.execute("""
+CREATE TABLE IF NOT EXISTS battles (
+    challenger INTEGER,
+    opponent INTEGER,
+    status TEXT
 )
 """)
 
@@ -124,7 +134,7 @@ def profile_keyboard():
             InlineKeyboardButton(text="⚡ Энергия", callback_data="btn_energy")
         ],
         [
-            InlineKeyboardButton(text="🛒 Магазин", callback_data="btn_shop"),
+            InlineKeyboardButton(text="🔥 Баттл", callback_data="btn_battle"),
             InlineKeyboardButton(text="🏷 Лейбл", callback_data="btn_label")
         ]
     ])
@@ -160,12 +170,11 @@ async def start(message: types.Message):
         message,
         "🎧 *FL ПЕПЕ — Музыкальная экономика*\n\n"
         "Команды:\n"
-        "/me — профиль\n"
-        "/energy — энергия\n\n"
+        "/me — профиль\n\n"
         "🎵 Трек:\n"
         "/beat → /vocals → /arrange → /mix → /cover → /release\n\n"
-        "/shop — магазин\n"
-        "/label — лейбл"
+        "🔥 Баттлы:\n"
+        "/battle @user\n",
     )
 
 # ================= ПРОФИЛЬ ====================
@@ -181,12 +190,11 @@ async def me(message: types.Message):
         f"💰 Баланс: {user[2]} FL$\n"
         f"⭐ Популярность: {user[3]}\n"
         f"⚡ Энергия: {user[6]}/{ENERGY_BASE}\n"
-        f"🎭 Роль: {user[8]}\n"
         f"🏷 Лейбл: {user[9] or '—'}",
         keyboard=profile_keyboard()
     )
 
-# ================= CALLBACK (КНОПКИ) ====================
+# ================= КНОПКИ ====================
 @dp.callback_query()
 async def buttons(call: types.CallbackQuery):
     uid = call.from_user.id
@@ -209,12 +217,12 @@ async def buttons(call: types.CallbackQuery):
             reply_markup=profile_keyboard()
         )
 
-    elif call.data == "btn_shop":
+    elif call.data == "btn_battle":
         await call.message.edit_text(
-            "🛒 *Магазин*\n\n"
-            "🎤 /buy artist — 500 FL$\n"
-            "🎧 /buy producer — 1000 FL$\n"
-            "👑 /buy label — 3000 FL$\n",
+            "🔥 *Рэп-баттлы*\n\n"
+            "Пригласи участника:\n"
+            "/battle @username\n\n"
+            "У обоих должен быть релизнутый трек!",
             parse_mode="Markdown",
             reply_markup=profile_keyboard()
         )
@@ -224,9 +232,8 @@ async def buttons(call: types.CallbackQuery):
         await call.message.edit_text(
             f"🏷 *Лейбл*\n\n"
             f"Текущий: {user[9] or '—'}\n\n"
-            "Чтобы задать свой:\n"
-            "/label MyLabel\n"
-            "Нужна роль label",
+            "Чтобы задать:\n"
+            "/label MyLabel",
             parse_mode="Markdown",
             reply_markup=profile_keyboard()
         )
@@ -310,8 +317,97 @@ async def release(message: types.Message):
         f"🚀 *Релиз состоялся!*\n\n"
         f"⭐ Оценка от RZT: *{rzt}*\n\n"
         "Команды:\n"
-        "/me /beat /energy"
+        "/me /battle @user"
     )
+
+# ================= БАТТЛ ====================
+@dp.message(Command("battle"))
+async def battle(message: types.Message):
+    args = message.text.split()
+    if len(args) != 2 or not message.entities:
+        await message.answer("Используй: /battle @username")
+        return
+
+    opponent_id = message.entities[0].user.id
+    challenger_id = message.from_user.id
+
+    if opponent_id == challenger_id:
+        await message.answer("❌ Нельзя вызвать себя.")
+        return
+
+    # Проверка релиза
+    cursor.execute("SELECT stage FROM tracks WHERE user_id = ?", (challenger_id,))
+    t1 = cursor.fetchone()
+    cursor.execute("SELECT stage FROM tracks WHERE user_id = ?", (opponent_id,))
+    t2 = cursor.fetchone()
+
+    if not t1 or t1[0] != "released":
+        await message.answer("❌ У тебя нет релизнутого трека.")
+        return
+    if not t2 or t2[0] != "released":
+        await message.answer("❌ У соперника нет релизнутого трека.")
+        return
+
+    cursor.execute("INSERT INTO battles (challenger, opponent, status) VALUES (?, ?, ?)",
+                   (challenger_id, opponent_id, "pending"))
+    save()
+
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(text="🔥 Принять баттл", callback_data=f"battle_accept_{challenger_id}"),
+            InlineKeyboardButton(text="❌ Отказаться", callback_data=f"battle_decline_{challenger_id}")
+        ]
+    ])
+
+    await message.answer("🔥 Ты вызвал участника на рэп-баттл!")
+    await bot.send_message(
+        opponent_id,
+        f"🔥 Тебя вызвали на рэп-баттл!\n\nПринять вызов?",
+        reply_markup=kb
+    )
+
+@dp.callback_query(lambda c: c.data.startswith("battle_"))
+async def battle_response(call: types.CallbackQuery):
+    data = call.data.split("_")
+    action = data[1]
+    challenger_id = int(data[2])
+    opponent_id = call.from_user.id
+
+    if action == "decline":
+        await call.message.edit_text("❌ Ты отказался от баттла.")
+        return
+
+    # Получаем данные
+    cursor.execute("SELECT rzt_score FROM tracks WHERE user_id = ?", (challenger_id,))
+    rzt1 = cursor.fetchone()[0]
+    cursor.execute("SELECT rzt_score FROM tracks WHERE user_id = ?", (opponent_id,))
+    rzt2 = cursor.fetchone()[0]
+
+    cursor.execute("SELECT fame FROM users WHERE user_id = ?", (challenger_id,))
+    fame1 = cursor.fetchone()[0]
+    cursor.execute("SELECT fame FROM users WHERE user_id = ?", (opponent_id,))
+    fame2 = cursor.fetchone()[0]
+
+    score1 = rzt1 + fame1 + random.randint(0, 20)
+    score2 = rzt2 + fame2 + random.randint(0, 20)
+
+    if score1 > score2:
+        winner = challenger_id
+        loser = opponent_id
+    else:
+        winner = opponent_id
+        loser = challenger_id
+
+    cursor.execute("UPDATE users SET balance = balance + ?, fame = fame + ? WHERE user_id = ?",
+                   (BATTLE_REWARD, BATTLE_FAME, winner))
+    save()
+
+    await call.message.edit_text("🔥 Баттл завершён!")
+    await bot.send_message(
+        winner,
+        f"🏆 Ты победил в баттле!\n💰 +{BATTLE_REWARD} FL$\n⭐ +{BATTLE_FAME} популярности"
+    )
+    await bot.send_message(loser, "💀 Ты проиграл баттл. Попробуй снова!")
 
 # ================= ЗАПУСК ====================
 async def main():
