@@ -6,23 +6,18 @@ import time
 
 from aiogram import Bot, Dispatcher, types
 from aiogram.filters import Command
-from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
 # ================= НАСТРОЙКИ =================
 BOT_TOKEN = os.getenv("BOT_TOKEN") or "8555749676:AAEpbQjH3a7Hv8R9I5pXI2gVTyUdOtTSNQI"
 CHANNEL_USERNAME = "@nikkatfun"
-ADMIN_ID = 985545005
 
 DAILY_COOLDOWN = 24 * 60 * 60
 
 # ⚡ ЭНЕРГИЯ
 ENERGY_BASE = 20
-ENERGY_REGEN_SECONDS = 24 * 60 * 60  # восстановление раз в сутки
+ENERGY_REGEN_SECONDS = 24 * 60 * 60  # раз в сутки
 
-LISTEN_ENERGY_COST = 1
 RELEASE_ENERGY_COST = 3
-DONATE_COST = 10
-PAY_MIN = 1
 # ============================================
 
 if not BOT_TOKEN or "ВСТАВЬ_СЮДА" in BOT_TOKEN:
@@ -48,10 +43,8 @@ CREATE TABLE IF NOT EXISTS users (
     last_daily INTEGER DEFAULT 0,
     energy INTEGER DEFAULT 20,
     last_energy INTEGER DEFAULT 0,
-    is_banned INTEGER DEFAULT 0,
     role TEXT DEFAULT 'none',
-    label_name TEXT DEFAULT NULL,
-    energy_boost INTEGER DEFAULT 0
+    label_name TEXT DEFAULT NULL
 )
 """)
 
@@ -59,10 +52,10 @@ cursor.execute("""
 CREATE TABLE IF NOT EXISTS tracks (
     user_id INTEGER PRIMARY KEY,
     stage TEXT,
-    listens INTEGER DEFAULT 0,
     rzt_score INTEGER DEFAULT NULL
 )
 """)
+
 conn.commit()
 
 # ================= УТИЛИТЫ ==================
@@ -72,13 +65,14 @@ def now():
 def save():
     conn.commit()
 
-def get_display_name(tg_user: types.User):
-    return (tg_user.full_name or "User").strip()
+def get_name(user: types.User):
+    return (user.full_name or "User").strip()
 
 def get_user(user_id, tg_user=None):
     cursor.execute("SELECT * FROM users WHERE user_id = ?", (user_id,))
     user = cursor.fetchone()
-    name = get_display_name(tg_user) if tg_user else None
+
+    name = get_name(tg_user) if tg_user else None
 
     if not user:
         cursor.execute(
@@ -94,19 +88,16 @@ def get_user(user_id, tg_user=None):
         return user
 
 def energy_max_for(user):
-    boost = user[11] or 0
-    role_bonus = 5 if user[9] == "label" else 0
-    return ENERGY_BASE + boost + role_bonus
+    return ENERGY_BASE
 
 def regen_energy(user_id):
     user = get_user(user_id)
-    max_e = energy_max_for(user)
-    if user[6] >= max_e:
+    if user[6] >= ENERGY_BASE:
         return
     if now() - user[7] >= ENERGY_REGEN_SECONDS:
         cursor.execute(
             "UPDATE users SET energy = ?, last_energy = ? WHERE user_id = ?",
-            (max_e, now(), user_id)
+            (ENERGY_BASE, now(), user_id)
         )
         save()
 
@@ -127,23 +118,26 @@ async def check_subscribed(user_id):
     except:
         return False
 
-# ================= КНОПКИ (БЕЗ МЕНЮ) =================
-def profile_buttons():
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [
-            InlineKeyboardButton(text="🎵 Трек", callback_data="btn_track"),
-            InlineKeyboardButton(text="⚡ Энергия", callback_data="btn_energy")
-        ],
-        [
-            InlineKeyboardButton(text="🛒 Магазин", callback_data="btn_shop"),
-            InlineKeyboardButton(text="🏷 Лейбл", callback_data="btn_label")
-        ]
-    ])
+# ============ ХРАНЕНИЕ ПОСЛЕДНЕГО СООБЩЕНИЯ ============
+last_message = {}
+
+async def edit_or_send(message: types.Message, text: str):
+    uid = message.from_user.id
+    if uid in last_message:
+        try:
+            await last_message[uid].edit_text(text, parse_mode="Markdown")
+            return
+        except:
+            pass
+
+    sent = await message.answer(text, parse_mode="Markdown")
+    last_message[uid] = sent
 
 # ================= START ====================
 @dp.message(Command("start"))
 async def start(message: types.Message):
     get_user(message.from_user.id, message.from_user)
+
     if not await check_subscribed(message.from_user.id):
         await message.answer(
             f"🔒 Подпишись на {CHANNEL_USERNAME}\n"
@@ -151,16 +145,17 @@ async def start(message: types.Message):
         )
         return
 
-    await message.answer(
+    await edit_or_send(
+        message,
         "🎧 *FL ПЕПЕ — Музыкальная экономика*\n\n"
+        "Команды:\n"
         "/me — профиль\n"
-        "/daily — бонус\n"
-        "/energy — энергия\n\n"
+        "/energy — энергия\n"
+        "/daily — бонус\n\n"
         "🎵 Трек:\n"
         "/beat → /vocals → /arrange → /mix → /cover → /release\n\n"
         "/shop — магазин\n"
-        "/label — лейбл\n",
-        parse_mode="Markdown"
+        "/label — лейбл"
     )
 
 # ================= ПРОФИЛЬ ====================
@@ -169,55 +164,121 @@ async def me(message: types.Message):
     user = get_user(message.from_user.id, message.from_user)
     regen_energy(message.from_user.id)
 
-    await message.answer(
+    await edit_or_send(
+        message,
         f"🎤 *Профиль*\n\n"
         f"👤 {user[1]}\n"
         f"💰 Баланс: {user[2]} FL$\n"
         f"⭐ Популярность: {user[3]}\n"
-        f"⚡ Энергия: {user[6]}/{energy_max_for(user)}\n"
-        f"🎭 Роль: {user[9]}\n"
-        f"🏷 Лейбл: {user[10] or '—'}",
-        parse_mode="Markdown",
-        reply_markup=profile_buttons()
+        f"⚡ Энергия: {user[6]}/{ENERGY_BASE}\n"
+        f"🎭 Роль: {user[8]}\n"
+        f"🏷 Лейбл: {user[9] or '—'}\n\n"
+        "Команды снизу:\n"
+        "/energy /shop /label /beat"
     )
 
-# ================= КНОПКИ ====================
-@dp.callback_query()
-async def buttons(call: types.CallbackQuery):
-    if call.data == "btn_track":
-        await call.message.answer(
-            "🎵 *Создание трека*\n\n"
-            "/beat → /vocals → /arrange → /mix → /cover → /release",
-            parse_mode="Markdown"
-        )
+# ================= ЭНЕРГИЯ ====================
+@dp.message(Command("energy"))
+async def energy(message: types.Message):
+    regen_energy(message.from_user.id)
+    user = get_user(message.from_user.id)
 
-    elif call.data == "btn_energy":
-        user = get_user(call.from_user.id)
-        await call.message.answer(
-            f"⚡ Энергия: {user[6]}/{energy_max_for(user)}\n"
-            "Восстановление: 1 раз в сутки"
-        )
+    await edit_or_send(
+        message,
+        f"⚡ *Энергия*\n\n"
+        f"{user[6]}/{ENERGY_BASE}\n"
+        "Восстановление: раз в сутки\n\n"
+        "Команды:\n"
+        "/me /beat /shop"
+    )
 
-    elif call.data == "btn_shop":
-        await call.message.answer(
-            "🛒 *Магазин*\n\n"
-            "🎤 /buy artist — 500 FL$\n"
-            "🎧 /buy producer — 1000 FL$\n"
-            "👑 /buy label — 3000 FL$\n"
-            "⚡ /buy energy — 2000 FL$ (+5 энергии)",
-            parse_mode="Markdown"
-        )
+# ================= ТРЕК ====================
+@dp.message(Command("beat"))
+async def beat(message: types.Message):
+    cursor.execute(
+        "INSERT OR REPLACE INTO tracks (user_id, stage) VALUES (?, ?)",
+        (message.from_user.id, "beat")
+    )
+    save()
 
-    elif call.data == "btn_label":
-        user = get_user(call.from_user.id)
-        await call.message.answer(
-            f"🏷 Текущий лейбл: {user[10] or '—'}\n\n"
-            "Чтобы задать свой:\n"
-            "/label MyLabel\n"
-            "Нужна роль label"
-        )
+    await edit_or_send(
+        message,
+        "🎼 *Бит создан!*\n\nСледующий шаг:\n/vocals"
+    )
 
-    await call.answer()
+@dp.message(Command("vocals"))
+async def vocals(message: types.Message):
+    cursor.execute("SELECT stage FROM tracks WHERE user_id = ?", (message.from_user.id,))
+    t = cursor.fetchone()
+    if not t or t[0] != "beat":
+        await edit_or_send(message, "❌ Сначала /beat")
+        return
+
+    cursor.execute("UPDATE tracks SET stage = ? WHERE user_id = ?", ("vocals", message.from_user.id))
+    save()
+
+    await edit_or_send(message, "🎤 *Вокал записан!*\n\nДалее:\n/arrange")
+
+@dp.message(Command("arrange"))
+async def arrange(message: types.Message):
+    cursor.execute("SELECT stage FROM tracks WHERE user_id = ?", (message.from_user.id,))
+    t = cursor.fetchone()
+    if not t or t[0] != "vocals":
+        await edit_or_send(message, "❌ Сначала /vocals")
+        return
+
+    cursor.execute("UPDATE tracks SET stage = ? WHERE user_id = ?", ("arrange", message.from_user.id))
+    save()
+
+    await edit_or_send(message, "🎼 *Аранжировка готова!*\n\nДалее:\n/mix")
+
+@dp.message(Command("mix"))
+async def mix(message: types.Message):
+    cursor.execute("SELECT stage FROM tracks WHERE user_id = ?", (message.from_user.id,))
+    t = cursor.fetchone()
+    if not t or t[0] != "arrange":
+        await edit_or_send(message, "❌ Сначала /arrange")
+        return
+
+    cursor.execute("UPDATE tracks SET stage = ? WHERE user_id = ?", ("mix", message.from_user.id))
+    save()
+
+    await edit_or_send(message, "🎛 *Сведение готово!*\n\nДалее:\n/cover")
+
+@dp.message(Command("cover"))
+async def cover(message: types.Message):
+    cursor.execute("SELECT stage FROM tracks WHERE user_id = ?", (message.from_user.id,))
+    t = cursor.fetchone()
+    if not t or t[0] != "mix":
+        await edit_or_send(message, "❌ Сначала /mix")
+        return
+
+    cursor.execute("UPDATE tracks SET stage = ? WHERE user_id = ?", ("cover", message.from_user.id))
+    save()
+
+    await edit_or_send(message, "🖼 *Обложка готова!*\n\nДалее:\n/release")
+
+@dp.message(Command("release"))
+async def release(message: types.Message):
+    ok, left = spend_energy(message.from_user.id, RELEASE_ENERGY_COST)
+    if not ok:
+        await edit_or_send(message, f"⚡ Недостаточно энергии: {left}/{ENERGY_BASE}")
+        return
+
+    rzt = random.choice([30, 60, 90])
+    cursor.execute(
+        "UPDATE tracks SET stage = ?, rzt_score = ? WHERE user_id = ?",
+        ("released", rzt, message.from_user.id)
+    )
+    save()
+
+    await edit_or_send(
+        message,
+        f"🚀 *Релиз состоялся!*\n\n"
+        f"⭐ Оценка от RZT: *{rzt}*\n\n"
+        "Команды:\n"
+        "/me /beat /energy"
+    )
 
 # ================= ЗАПУСК ====================
 async def main():
