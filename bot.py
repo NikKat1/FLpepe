@@ -26,7 +26,7 @@ DONATE_COST = 10
 PAY_MIN = 1
 # ============================================
 
-if not BOT_TOKEN or "8555749676:AAEpbQjH3a7Hv8R9I5pXI2gVTyUdOtTSNQI" in BOT_TOKEN:
+if not BOT_TOKEN or "ВСТАВЬ_СЮДА" in BOT_TOKEN:
     raise RuntimeError("❌ Не задан BOT_TOKEN")
 
 bot = Bot(token=BOT_TOKEN)
