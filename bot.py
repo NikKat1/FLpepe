@@ -9,7 +9,7 @@ from aiogram.filters import Command
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
 # ================= НАСТРОЙКИ =================
-BOT_TOKEN = "ВСТАВЬ_СЮДА_СВОЙ_ТОКЕН"
+BOT_TOKEN = "8555749676:AAEpbQjH3a7Hv8R9I5pXI2gVTyUdOtTSNQI"
 CHANNEL_USERNAME = "@nikkatfun"
 ADMIN_ID = 985545005
 
