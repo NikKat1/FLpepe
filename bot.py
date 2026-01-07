@@ -29,9 +29,12 @@ RELEASE_REWARD = {
 }
 
 # Магазин
-SHOP_ITEMS = {
+SHOP = {
     "energy_plus": {"name": "⚡ +5 энергии (навсегда)", "price": 2000},
     "fame_boost": {"name": "⭐ +10 популярности", "price": 1500},
+    "artist_role": {"name": "🎤 Роль Artist", "price": 500},
+    "producer_role": {"name": "🎧 Роль Producer", "price": 1000},
+    "label_role": {"name": "🏷 Лейбл (свой бренд)", "price": 3000},
 }
 
 # Баттлы
@@ -200,6 +203,9 @@ def shop_keyboard():
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="⚡ +5 энергии (2000 FL$)", callback_data="shop_energy")],
         [InlineKeyboardButton(text="⭐ +10 популярности (1500 FL$)", callback_data="shop_fame")],
+        [InlineKeyboardButton(text="🎤 Роль Artist (500 FL$)", callback_data="shop_artist")],
+        [InlineKeyboardButton(text="🎧 Роль Producer (1000 FL$)", callback_data="shop_producer")],
+        [InlineKeyboardButton(text="🏷 Купить лейбл (3000 FL$)", callback_data="shop_label")],
         [InlineKeyboardButton(text="⬅ Назад", callback_data="menu_main")]
     ])
 
@@ -216,7 +222,7 @@ def battle_keyboard(challenger_id):
 async def start(message: types.Message):
     get_user(message.from_user.id, message.from_user)
 
-    # Проверка подписки ТОЛЬКО в личных сообщениях
+    # Подписка проверяется ТОЛЬКО в личных сообщениях
     if message.chat.type == "private":
         if not await check_subscribed(message.from_user.id):
             await message.answer(
@@ -243,7 +249,9 @@ async def me(message: types.Message):
         f"👤 {user[1]}\n"
         f"💰 Баланс: {user[2]} FL$\n"
         f"⭐ Популярность: {user[3]}\n"
-        f"⚡ Энергия: {user[6]}/{energy_max(user)}",
+        f"⚡ Энергия: {user[6]}/{energy_max(user)}\n"
+        f"🎭 Роль: {user[8]}\n"
+        f"🏷 Лейбл: {user[9] or '—'}",
         keyboard=main_keyboard()
     )
 
@@ -262,53 +270,106 @@ async def menu(call: types.CallbackQuery):
 
     elif call.data == "menu_shop":
         await call.message.edit_text(
-            "🛒 *Магазин*\n\n"
-            "Покупай улучшения за FL$:",
+            "🛒 *Магазин*\n\nВыбери товар:",
             parse_mode="Markdown",
             reply_markup=shop_keyboard()
         )
 
     elif call.data == "shop_energy":
-        price = SHOP_ITEMS["energy_plus"]["price"]
+        price = SHOP["energy_plus"]["price"]
         if user[2] < price:
-            await call.message.edit_text(
-                "❌ Недостаточно средств",
-                parse_mode="Markdown",
-                reply_markup=shop_keyboard()
-            )
+            text = "❌ Недостаточно средств"
         else:
             cursor.execute(
                 "UPDATE users SET balance = balance - ?, energy_boost = energy_boost + 5 WHERE user_id = ?",
                 (price, uid)
             )
             save()
-            await call.message.edit_text(
-                "⚡ *Покупка успешна!*\n\nТеперь у тебя +5 к максимуму энергии.",
-                parse_mode="Markdown",
-                reply_markup=back_keyboard()
-            )
+            text = "⚡ *Покупка успешна!* Максимум энергии увеличен."
+        await call.message.edit_text(text, parse_mode="Markdown", reply_markup=back_keyboard())
 
     elif call.data == "shop_fame":
-        price = SHOP_ITEMS["fame_boost"]["price"]
+        price = SHOP["fame_boost"]["price"]
         if user[2] < price:
-            await call.message.edit_text(
-                "❌ Недостаточно средств",
-                parse_mode="Markdown",
-                reply_markup=shop_keyboard()
-            )
+            text = "❌ Недостаточно средств"
         else:
             cursor.execute(
                 "UPDATE users SET balance = balance - ?, fame = fame + 10 WHERE user_id = ?",
                 (price, uid)
             )
             save()
+            text = "⭐ *Покупка успешна!* Популярность +10."
+        await call.message.edit_text(text, parse_mode="Markdown", reply_markup=back_keyboard())
+
+    elif call.data == "shop_artist":
+        price = SHOP["artist_role"]["price"]
+        if user[2] < price:
+            text = "❌ Недостаточно средств"
+        else:
+            cursor.execute(
+                "UPDATE users SET balance = balance - ?, role = 'artist' WHERE user_id = ?",
+                (price, uid)
+            )
+            save()
+            text = "🎤 *Теперь ты Artist!*"
+        await call.message.edit_text(text, parse_mode="Markdown", reply_markup=back_keyboard())
+
+    elif call.data == "shop_producer":
+        price = SHOP["producer_role"]["price"]
+        if user[2] < price:
+            text = "❌ Недостаточно средств"
+        else:
+            cursor.execute(
+                "UPDATE users SET balance = balance - ?, role = 'producer' WHERE user_id = ?",
+                (price, uid)
+            )
+            save()
+            text = "🎧 *Теперь ты Producer!*"
+        await call.message.edit_text(text, parse_mode="Markdown", reply_markup=back_keyboard())
+
+    elif call.data == "shop_label":
+        price = SHOP["label_role"]["price"]
+        if user[2] < price:
             await call.message.edit_text(
-                "⭐ *Покупка успешна!*\n\nПопулярность увеличена на 10.",
+                "❌ Недостаточно средств",
+                parse_mode="Markdown",
+                reply_markup=back_keyboard()
+            )
+        else:
+            cursor.execute(
+                "UPDATE users SET balance = balance - ?, role = 'label' WHERE user_id = ?",
+                (price, uid)
+            )
+            save()
+            await call.message.edit_text(
+                "🏷 *Лейбл куплен!*\n\nТеперь напиши:\n`/label Название`",
                 parse_mode="Markdown",
                 reply_markup=back_keyboard()
             )
 
     await call.answer()
+
+# ================= КОМАНДА ДЛЯ ИМЕНИ ЛЕЙБЛА ====================
+@dp.message(Command("label"))
+async def set_label(message: types.Message):
+    user = get_user(message.from_user.id, message.from_user)
+    if user[8] != "label":
+        await message.answer("❌ У тебя нет лейбла. Купи его в магазине.")
+        return
+
+    args = message.text.split(maxsplit=1)
+    if len(args) < 2:
+        await message.answer("✏ Используй: /label НазваниеЛейбла")
+        return
+
+    label_name = args[1][:30]
+    cursor.execute(
+        "UPDATE users SET label_name = ? WHERE user_id = ?",
+        (label_name, message.from_user.id)
+    )
+    save()
+
+    await message.answer(f"🏷 Лейбл успешно назван: *{label_name}*", parse_mode="Markdown")
 
 # ================= ЗАПУСК ====================
 async def main():
