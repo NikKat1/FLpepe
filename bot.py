@@ -9,7 +9,7 @@ from aiogram.filters import Command
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
 # ================= НАСТРОЙКИ =================
-BOT_TOKEN = os.getenv("8555749676:AAEpbQjH3a7Hv8R9I5pXI2gVTyUdOtTSNQI") or "8555749676:AAEpbQjH3a7Hv8R9I5pXI2gVTyUdOtTSNQI"
+BOT_TOKEN = os.getenv("BOT_TOKEN") or "ВСТАВЬ_СЮДА_ТОКЕН"
 CHANNEL_USERNAME = "@nikkatfun"
 ADMIN_ID = 985545005
 
@@ -28,8 +28,11 @@ if not BOT_TOKEN or "ВСТАВЬ_СЮДА" in BOT_TOKEN:
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
 
-# ================= БАЗА =====================
-conn = sqlite3.connect("flpepe.db", check_same_thread=False)
+# ================= БАЗА (ПОСТОЯННЫЙ ФАЙЛ) =====================
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DB_PATH = os.path.join(BASE_DIR, "flpepe.db")
+
+conn = sqlite3.connect(DB_PATH, check_same_thread=False)
 cursor = conn.cursor()
 
 cursor.execute("""
@@ -65,8 +68,7 @@ def save():
     conn.commit()
 
 def get_display_name(tg_user: types.User):
-    # Имя БЕЗ @
-    return (tg_user.full_name or "User").strip()
+    return (tg_user.full_name or "User").strip()  # имя без @
 
 def get_user(user_id, tg_user=None):
     cursor.execute("SELECT * FROM users WHERE user_id = ?", (user_id,))
@@ -84,12 +86,9 @@ def get_user(user_id, tg_user=None):
         save()
         return get_user(user_id, tg_user)
     else:
-        # обновляем имя, если изменилось
+        # 🔄 автообновление имени
         if name and user[1] != name:
-            cursor.execute(
-                "UPDATE users SET name = ? WHERE user_id = ?",
-                (name, user_id)
-            )
+            cursor.execute("UPDATE users SET name = ? WHERE user_id = ?", (name, user_id))
             save()
         return user
 
@@ -140,6 +139,11 @@ async def check_subscribed(user_id):
     except:
         return False
 
+# ================= ГАРАНТ СОХРАНЕНИЯ ПРИ ЛЮБОМ СООБЩЕНИИ =================
+@dp.message()
+async def ensure_user(message: types.Message):
+    get_user(message.from_user.id, message.from_user)
+
 # ================= START ====================
 @dp.message(Command("start"))
 async def start(message: types.Message):
@@ -185,7 +189,6 @@ async def check_sub(call: types.CallbackQuery):
 async def me(message: types.Message):
     if check_banned(message.from_user.id):
         return
-
     user = get_user(message.from_user.id, message.from_user)
     regen_energy(message.from_user.id)
 
@@ -211,7 +214,6 @@ async def energy(message: types.Message):
 async def daily(message: types.Message):
     if check_banned(message.from_user.id):
         return
-
     user = get_user(message.from_user.id, message.from_user)
 
     if now() - user[5] < DAILY_COOLDOWN:
@@ -227,7 +229,6 @@ async def daily(message: types.Message):
         (reward, now(), message.from_user.id)
     )
     save()
-
     await message.answer(f"🎁 Ты получил {reward} FL$!")
 
 # =============== СОЗДАНИЕ ТРЕКА ==============
@@ -235,25 +236,20 @@ async def daily(message: types.Message):
 async def beat(message: types.Message):
     if check_banned(message.from_user.id): return
     if not await check_subscribed(message.from_user.id):
-        await start(message)
-        return
+        await start(message); return
 
-    cursor.execute(
-        "INSERT OR REPLACE INTO tracks (user_id, stage) VALUES (?, ?)",
-        (message.from_user.id, "beat")
-    )
+    cursor.execute("INSERT OR REPLACE INTO tracks (user_id, stage) VALUES (?, ?)",
+                   (message.from_user.id, "beat"))
     save()
     await message.answer("🎼 Бит создан! Далее: /melody")
 
 @dp.message(Command("melody"))
 async def melody(message: types.Message):
     if check_banned(message.from_user.id): return
-
     cursor.execute("SELECT stage FROM tracks WHERE user_id = ?", (message.from_user.id,))
     t = cursor.fetchone()
     if not t or t[0] != "beat":
-        await message.answer("❌ Сначала: /beat")
-        return
+        await message.answer("❌ Сначала: /beat"); return
 
     cursor.execute("UPDATE tracks SET stage = ? WHERE user_id = ?", ("melody", message.from_user.id))
     save()
@@ -262,12 +258,10 @@ async def melody(message: types.Message):
 @dp.message(Command("mix"))
 async def mix(message: types.Message):
     if check_banned(message.from_user.id): return
-
     cursor.execute("SELECT stage FROM tracks WHERE user_id = ?", (message.from_user.id,))
     t = cursor.fetchone()
     if not t or t[0] != "melody":
-        await message.answer("❌ Сначала: /melody")
-        return
+        await message.answer("❌ Сначала: /melody"); return
 
     cursor.execute("UPDATE tracks SET stage = ? WHERE user_id = ?", ("mix", message.from_user.id))
     save()
@@ -278,54 +272,42 @@ async def mix(message: types.Message):
 async def release(message: types.Message):
     if check_banned(message.from_user.id): return
     if not await check_subscribed(message.from_user.id):
-        await start(message)
-        return
+        await start(message); return
 
     ok, left = spend_energy(message.from_user.id, RELEASE_ENERGY_COST)
     if not ok:
-        await message.answer(f"⚡ Недостаточно энергии. Осталось: {left}/{ENERGY_MAX}")
-        return
+        await message.answer(f"⚡ Недостаточно энергии. Осталось: {left}/{ENERGY_MAX}"); return
 
     cursor.execute("SELECT stage FROM tracks WHERE user_id = ?", (message.from_user.id,))
     t = cursor.fetchone()
     if not t or t[0] != "mix":
-        await message.answer("❌ Используй: /beat → /melody → /mix")
-        return
+        await message.answer("❌ Используй: /beat → /melody → /mix"); return
 
     kb = InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                InlineKeyboardButton(text="🎧 Слушать", callback_data=f"listen_{message.from_user.id}"),
-                InlineKeyboardButton(text="💸 Донат", callback_data=f"donate_{message.from_user.id}")
-            ]
-        ]
+        inline_keyboard=[[ 
+            InlineKeyboardButton(text="🎧 Слушать", callback_data=f"listen_{message.from_user.id}"),
+            InlineKeyboardButton(text="💸 Донат", callback_data=f"donate_{message.from_user.id}")
+        ]]
     )
-
-    await message.answer(
-        "🔥 *Новый трек выпущен!* Поддержи артиста:",
-        parse_mode="Markdown",
-        reply_markup=kb
-    )
+    await message.answer("🔥 *Новый трек выпущен!* Поддержи артиста:",
+                         parse_mode="Markdown", reply_markup=kb)
 
 # ================= КНОПКИ ===================
 @dp.callback_query(lambda c: c.data.startswith("listen_"))
 async def listen(call: types.CallbackQuery):
     uid = call.from_user.id
     if check_banned(uid):
-        await call.answer("⛔ Ты заблокирован.", show_alert=True)
-        return
+        await call.answer("⛔ Ты заблокирован.", show_alert=True); return
     if not await check_subscribed(uid):
-        await call.answer("🔒 Подпишись на канал.", show_alert=True)
-        return
+        await call.answer("🔒 Подпишись на канал.", show_alert=True); return
 
     ok, _ = spend_energy(uid, LISTEN_ENERGY_COST)
     if not ok:
-        await call.answer("⚡ Нет энергии.", show_alert=True)
-        return
+        await call.answer("⚡ Нет энергии.", show_alert=True); return
 
     artist_id = int(call.data.split("_")[1])
 
-    # Эффект роли "producer": больше популярности за прослушивание
+    # роль producer: больше популярности
     fame_gain = 1
     cursor.execute("SELECT role FROM users WHERE user_id = ?", (artist_id,))
     role = cursor.fetchone()[0]
@@ -336,27 +318,23 @@ async def listen(call: types.CallbackQuery):
     cursor.execute("UPDATE users SET fame = fame + ? WHERE user_id = ?", (fame_gain, artist_id))
     save()
     update_level(artist_id)
-
     await call.answer("🎧 Ты послушал трек!")
 
 @dp.callback_query(lambda c: c.data.startswith("donate_"))
 async def donate(call: types.CallbackQuery):
     uid = call.from_user.id
     if check_banned(uid):
-        await call.answer("⛔ Ты заблокирован.", show_alert=True)
-        return
+        await call.answer("⛔ Ты заблокирован.", show_alert=True); return
     if not await check_subscribed(uid):
-        await call.answer("🔒 Подпишись на канал.", show_alert=True)
-        return
+        await call.answer("🔒 Подпишись на канал.", show_alert=True); return
 
     user = get_user(uid)
     if user[2] < DONATE_COST:
-        await call.answer("❌ Недостаточно средств", show_alert=True)
-        return
+        await call.answer("❌ Недостаточно средств", show_alert=True); return
 
     artist_id = int(call.data.split("_")[1])
 
-    # Эффект роли "artist": +5% к донату
+    # роль artist: +5% к донату
     give = DONATE_COST
     cursor.execute("SELECT role FROM users WHERE user_id = ?", (artist_id,))
     role = cursor.fetchone()[0]
@@ -364,13 +342,10 @@ async def donate(call: types.CallbackQuery):
         give = int(DONATE_COST * 1.05)
 
     cursor.execute("UPDATE users SET balance = balance - ? WHERE user_id = ?", (DONATE_COST, uid))
-    cursor.execute(
-        "UPDATE users SET balance = balance + ?, fame = fame + 2 WHERE user_id = ?",
-        (give, artist_id)
-    )
+    cursor.execute("UPDATE users SET balance = balance + ?, fame = fame + 2 WHERE user_id = ?",
+                   (give, artist_id))
     save()
     update_level(artist_id)
-
     await call.answer("💸 Донат отправлен!")
 
 # ================= ПЕРЕВОД ==================
@@ -378,35 +353,31 @@ async def donate(call: types.CallbackQuery):
 async def pay(message: types.Message):
     if check_banned(message.from_user.id): return
     if not await check_subscribed(message.from_user.id):
-        await start(message)
-        return
+        await start(message); return
 
     args = message.text.split()
     if len(args) != 3 or not message.entities:
-        await message.answer("Используй: /pay @user 100")
-        return
+        await message.answer("Используй: /pay @user 100"); return
 
     try:
         amount = int(args[2])
         if amount < PAY_MIN:
-            await message.answer("❌ Сумма слишком мала.")
-            return
+            await message.answer("❌ Сумма слишком мала."); return
     except:
-        await message.answer("❌ Неверная сумма.")
-        return
+        await message.answer("❌ Неверная сумма."); return
 
     sender = get_user(message.from_user.id)
     if sender[2] < amount:
-        await message.answer("❌ Недостаточно средств.")
-        return
+        await message.answer("❌ Недостаточно средств."); return
 
     user_id = message.entities[0].user.id
     get_user(user_id)
 
-    cursor.execute("UPDATE users SET balance = balance - ? WHERE user_id = ?", (amount, message.from_user.id))
-    cursor.execute("UPDATE users SET balance = balance + ? WHERE user_id = ?", (amount, user_id))
+    cursor.execute("UPDATE users SET balance = balance - ? WHERE user_id = ?",
+                   (amount, message.from_user.id))
+    cursor.execute("UPDATE users SET balance = balance + ? WHERE user_id = ?",
+                   (amount, user_id))
     save()
-
     await message.answer("✅ Перевод выполнен!")
 
 # ================= МАГАЗИН ==================
@@ -424,28 +395,20 @@ async def shop(message: types.Message):
 async def buy(message: types.Message):
     args = message.text.split()
     if len(args) != 2:
-        await message.answer("Используй: /buy artist | producer | label")
-        return
+        await message.answer("Используй: /buy artist | producer | label"); return
 
     item = args[1].lower()
     prices = {"artist": 500, "producer": 1000, "label": 3000}
-
     if item not in prices:
-        await message.answer("❌ Нет такого предмета.")
-        return
+        await message.answer("❌ Нет такого предмета."); return
 
     user = get_user(message.from_user.id, message.from_user)
-
     if user[2] < prices[item]:
-        await message.answer("❌ Недостаточно средств.")
-        return
+        await message.answer("❌ Недостаточно средств."); return
 
-    cursor.execute(
-        "UPDATE users SET balance = balance - ?, role = ? WHERE user_id = ?",
-        (prices[item], item, message.from_user.id)
-    )
+    cursor.execute("UPDATE users SET balance = balance - ?, role = ? WHERE user_id = ?",
+                   (prices[item], item, message.from_user.id))
     save()
-
     await message.answer(f"✅ Ты купил роль: *{item}*", parse_mode="Markdown")
 
 # =================== ТОП ====================
@@ -457,14 +420,12 @@ async def top(message: types.Message):
     text = "🏆 *ТОП АРТИСТОВ*\n\n"
     for i, r in enumerate(rows, start=1):
         text += f"{i}. {r[0]} — ⭐ {r[2]} | 💰 {r[1]}\n"
-
     await message.answer(text, parse_mode="Markdown")
 
 # ================= АДМИН-ПАНЕЛЬ =================
 @dp.message(Command("admin"))
 async def admin(message: types.Message):
-    if message.from_user.id != ADMIN_ID:
-        return
+    if message.from_user.id != ADMIN_ID: return
     await message.answer(
         "👑 *Админ-панель*\n\n"
         "/ban @user — забанить\n"
@@ -478,8 +439,7 @@ async def admin(message: types.Message):
 async def ban(message: types.Message):
     if message.from_user.id != ADMIN_ID: return
     if not message.entities:
-        await message.answer("Используй: /ban @user")
-        return
+        await message.answer("Используй: /ban @user"); return
 
     uid = message.entities[0].user.id
     get_user(uid)
@@ -491,8 +451,7 @@ async def ban(message: types.Message):
 async def unban(message: types.Message):
     if message.from_user.id != ADMIN_ID: return
     if not message.entities:
-        await message.answer("Используй: /unban @user")
-        return
+        await message.answer("Используй: /unban @user"); return
 
     uid = message.entities[0].user.id
     cursor.execute("UPDATE users SET is_banned = 0 WHERE user_id = ?", (uid,))
@@ -505,18 +464,17 @@ async def addmoney(message: types.Message):
 
     args = message.text.split()
     if len(args) != 3 or not message.entities:
-        await message.answer("Используй: /addmoney @user 1000")
-        return
+        await message.answer("Используй: /addmoney @user 1000"); return
 
     try:
         amount = int(args[2])
     except:
-        await message.answer("❌ Неверная сумма.")
-        return
+        await message.answer("❌ Неверная сумма."); return
 
     uid = message.entities[0].user.id
     get_user(uid)
-    cursor.execute("UPDATE users SET balance = balance + ? WHERE user_id = ?", (amount, uid))
+    cursor.execute("UPDATE users SET balance = balance + ? WHERE user_id = ?",
+                   (amount, uid))
     save()
     await message.answer("💰 Баланс обновлён.")
 
@@ -540,5 +498,7 @@ async def stats(message: types.Message):
 async def main():
     await dp.start_polling(bot)
 
+if __name__ == "__main__":
+    asyncio.run(main())
 if __name__ == "__main__":
     asyncio.run(main())
