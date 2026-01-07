@@ -9,7 +9,7 @@ from aiogram.filters import Command
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
 # ================= НАСТРОЙКИ =================
-BOT_TOKEN = "8555749676:AAEpbQjH3a7Hv8R9I5pXI2gVTyUdOtTSNQI"
+BOT_TOKEN = "ВСТАВЬ_СЮДА_СВОЙ_ТОКЕН"   # <-- ОБЯЗАТЕЛЬНО ВСТАВЬ
 CHANNEL_USERNAME = "@nikkatfun"
 ADMIN_ID = 985545005
 
@@ -136,16 +136,12 @@ async def check_subscribed(user_id):
     except:
         return False
 
-# ================= АВТО-СОЗДАНИЕ ПОЛЬЗОВАТЕЛЯ =================
-@dp.message()
-async def ensure_user(message: types.Message):
-    get_user(message.from_user.id, message.from_user)
-
 # ================= START ====================
 @dp.message(Command("start"))
 async def start(message: types.Message):
     get_user(message.from_user.id, message.from_user)
 
+    # Подписка ТОЛЬКО в личке
     if is_private(message) and not await check_subscribed(message.from_user.id):
         kb = InlineKeyboardMarkup(
             inline_keyboard=[
