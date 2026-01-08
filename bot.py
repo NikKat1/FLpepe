@@ -68,16 +68,25 @@ CREATE TABLE IF NOT EXISTS tracks (
 conn.commit()
 
 # ================= УТИЛИТЫ ==================
-def now(): return int(time.time())
-def save(): conn.commit()
+def now(): 
+    return int(time.time())
+
+def save(): 
+    conn.commit()
 
 def get_name(user: types.User):
-    return (user.full_name or "User").strip()
+    if user is None:
+        return "Без имени"
+    name = (user.full_name or "").strip()
+    if not name:
+        return "Без имени"
+    return name
 
 def get_user(uid, tg_user=None):
     cursor.execute("SELECT * FROM users WHERE user_id = ?", (uid,))
     user = cursor.fetchone()
-    name = get_name(tg_user) if tg_user else None
+
+    name = get_name(tg_user)
 
     if not user:
         cursor.execute(
@@ -87,6 +96,7 @@ def get_user(uid, tg_user=None):
         save()
         return get_user(uid, tg_user)
 
+    # 🔄 Всегда обновляем имя по Telegram
     if name and user[1] != name:
         cursor.execute("UPDATE users SET name = ? WHERE user_id = ?", (name, uid))
         save()
@@ -228,7 +238,7 @@ async def top_cmd(message: types.Message):
 @dp.callback_query(lambda c: c.data.startswith("menu_"))
 async def menu(call: types.CallbackQuery):
     uid = call.from_user.id
-    u = get_user(uid)
+    u = get_user(uid, call.from_user)
 
     if call.data == "menu_main":
         await call.message.edit_text("🎧 Панель", reply_markup=main_kb())
@@ -247,7 +257,7 @@ async def menu(call: types.CallbackQuery):
 
     elif call.data == "menu_energy":
         regen_energy(uid)
-        u = get_user(uid)
+        u = get_user(uid, call.from_user)
         await call.message.edit_text(
             f"⚡ *Энергия*\n\n{u[5]}/{energy_max(u)}",
             parse_mode="Markdown",
@@ -288,7 +298,7 @@ async def menu(call: types.CallbackQuery):
 @dp.callback_query(lambda c: c.data.startswith("shop_"))
 async def shop(call: types.CallbackQuery):
     uid = call.from_user.id
-    u = get_user(uid)
+    u = get_user(uid, call.from_user)
     key = call.data.replace("shop_", "")
     item = SHOP[key]
 
@@ -308,7 +318,7 @@ async def shop(call: types.CallbackQuery):
 
     save()
 
-    u = get_user(uid)
+    u = get_user(uid, call.from_user)
     await call.message.edit_text(
         f"✅ Куплено: {item['name']}\n\n"
         f"💰 Баланс: {u[2]} FL$\n"
@@ -353,7 +363,7 @@ async def track(call: types.CallbackQuery):
         ok, left = spend_energy(uid, RELEASE_ENERGY_COST)
         if not ok:
             await call.message.edit_text(
-                f"⚡ Недостаточно энергии: {left}/{energy_max(get_user(uid))}",
+                f"⚡ Недостаточно энергии: {left}/{energy_max(get_user(uid, call.from_user))}",
                 reply_markup=track_kb()
             )
             await call.answer()
