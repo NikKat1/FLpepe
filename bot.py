@@ -10,7 +10,6 @@ from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
 # ================= НАСТРОЙКИ =================
 BOT_TOKEN = os.getenv("BOT_TOKEN") or "8555749676:AAEpbQjH3a7Hv8R9I5pXI2gVTyUdOtTSNQI"
-CHANNEL_USERNAME = "@nikkatfun"
 
 ENERGY_BASE = 20
 ENERGY_REGEN_SECONDS = 24 * 60 * 60
@@ -21,9 +20,6 @@ DAILY_MIN = 100
 DAILY_MAX = 300
 
 RELEASE_REWARD = {30: 150, 60: 300, 90: 600}
-
-BATTLE_REWARD = 200
-BATTLE_FAME = 5
 
 SHOP = {
     "energy": {"name": "⚡ +5 энергии", "price": 2000, "energy": 5},
@@ -126,11 +122,10 @@ def main_kb():
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="🎤 Профиль", callback_data="menu_profile"),
          InlineKeyboardButton(text="🎵 Трек", callback_data="menu_track")],
-        [InlineKeyboardButton(text="🔥 Баттл", callback_data="menu_battle"),
-         InlineKeyboardButton(text="🏆 Топ", callback_data="menu_top")],
-        [InlineKeyboardButton(text="⚡ Энергия", callback_data="menu_energy"),
-         InlineKeyboardButton(text="💰 Бонус", callback_data="menu_daily")],
-        [InlineKeyboardButton(text="🛒 Магазин", callback_data="menu_shop")]
+        [InlineKeyboardButton(text="🏆 Топ", callback_data="menu_top"),
+         InlineKeyboardButton(text="⚡ Энергия", callback_data="menu_energy")],
+        [InlineKeyboardButton(text="💰 Бонус", callback_data="menu_daily"),
+         InlineKeyboardButton(text="🛒 Магазин", callback_data="menu_shop")]
     ])
 
 def back_kb():
@@ -171,17 +166,16 @@ async def start(message: types.Message):
 async def me(message: types.Message):
     u = get_user(message.from_user.id, message.from_user)
     regen_energy(message.from_user.id)
-    await message.answer(
+    text = (
         f"🎤 *Профиль*\n\n"
         f"👤 {u[1]}\n"
         f"💰 Баланс: {u[2]} FL$\n"
         f"⭐ Популярность: {u[3]}\n"
         f"⚡ Энергия: {u[5]}/{energy_max(u)}\n"
         f"🎭 Роль: {u[7]}\n"
-        f"🏷 Лейбл: {u[8] or '—'}",
-        parse_mode="Markdown",
-        reply_markup=main_kb()
+        f"🏷 Лейбл: {u[8] or '—'}"
     )
+    await message.answer(text, parse_mode="Markdown", reply_markup=main_kb())
 
 @dp.message(Command("shop"))
 async def shop_cmd(message: types.Message):
@@ -233,41 +227,61 @@ async def top_cmd(message: types.Message):
 # ================= МЕНЮ ==================
 @dp.callback_query(lambda c: c.data.startswith("menu_"))
 async def menu(call: types.CallbackQuery):
+    uid = call.from_user.id
+    u = get_user(uid)
+
     if call.data == "menu_main":
         await call.message.edit_text("🎧 Панель", reply_markup=main_kb())
-    elif call.data == "menu_shop":
-        await call.message.edit_text("🛒 Магазин", reply_markup=shop_kb())
-    elif call.data == "menu_track":
-        cursor.execute("SELECT stage FROM tracks WHERE user_id = ?", (call.from_user.id,))
-        t = cursor.fetchone()
-        stage = t[0] if t else "нет проекта"
-        await call.message.edit_text(
-            f"🎵 Текущий этап: {stage}",
-            reply_markup=track_kb()
-        )
+
     elif call.data == "menu_profile":
-        u = get_user(call.from_user.id)
-        await call.message.edit_text(
-            f"🎤 {u[1]}\n💰 {u[2]} FL$\n⭐ {u[3]}",
-            reply_markup=back_kb()
+        text = (
+            f"🎤 *Профиль*\n\n"
+            f"👤 {u[1]}\n"
+            f"💰 Баланс: {u[2]} FL$\n"
+            f"⭐ Популярность: {u[3]}\n"
+            f"⚡ Энергия: {u[5]}/{energy_max(u)}\n"
+            f"🎭 Роль: {u[7]}\n"
+            f"🏷 Лейбл: {u[8] or '—'}"
         )
+        await call.message.edit_text(text, parse_mode="Markdown", reply_markup=back_kb())
+
     elif call.data == "menu_energy":
-        u = get_user(call.from_user.id)
+        regen_energy(uid)
+        u = get_user(uid)
         await call.message.edit_text(
-            f"⚡ Энергия: {u[5]}/{energy_max(u)}",
+            f"⚡ *Энергия*\n\n{u[5]}/{energy_max(u)}",
+            parse_mode="Markdown",
             reply_markup=back_kb()
         )
+
     elif call.data == "menu_daily":
-        await call.message.edit_text("💰 Получи бонус командой /daily", reply_markup=back_kb())
+        await call.message.edit_text(
+            "💰 *Ежедневный бонус*\n\nНажми команду:\n`/daily`",
+            parse_mode="Markdown",
+            reply_markup=back_kb()
+        )
+
     elif call.data == "menu_top":
         cursor.execute("SELECT name, fame FROM users ORDER BY fame DESC LIMIT 10")
         rows = cursor.fetchall()
-        text = "🏆 ТОП\n\n"
+        text = "🏆 *ТОП АРТИСТОВ*\n\n"
         for i, (name, fame) in enumerate(rows, 1):
             text += f"{i}. {name} — ⭐ {fame}\n"
-        await call.message.edit_text(text, reply_markup=back_kb())
-    elif call.data == "menu_battle":
-        await call.message.edit_text("🔥 Баттлы: используй команду /battle @username", reply_markup=back_kb())
+        await call.message.edit_text(text, parse_mode="Markdown", reply_markup=back_kb())
+
+    elif call.data == "menu_shop":
+        await call.message.edit_text("🛒 *Магазин*", parse_mode="Markdown", reply_markup=shop_kb())
+
+    elif call.data == "menu_track":
+        cursor.execute("SELECT stage FROM tracks WHERE user_id = ?", (uid,))
+        t = cursor.fetchone()
+        stage = t[0] if t else "нет проекта"
+        await call.message.edit_text(
+            f"🎵 *Создание трека*\n\nТекущий этап: *{stage}*",
+            parse_mode="Markdown",
+            reply_markup=track_kb()
+        )
+
     await call.answer()
 
 # ================= МАГАЗИН ==================
@@ -322,18 +336,26 @@ async def track(call: types.CallbackQuery):
         cursor.execute("INSERT OR REPLACE INTO tracks (user_id, stage) VALUES (?, 'beat')", (uid,))
         save()
         text = "🎼 Бит создан"
+
     elif action == "vocals":
         _, text = set_stage("beat", "vocals", "🎤 Вокал записан", "❌ Сначала бит")
+
     elif action == "arrange":
         _, text = set_stage("vocals", "arrange", "🎼 Аранж готов", "❌ Сначала вокал")
+
     elif action == "mix":
         _, text = set_stage("arrange", "mix", "🎛 Микс готов", "❌ Сначала аранж")
+
     elif action == "cover":
         _, text = set_stage("mix", "cover", "🖼 Обложка готова", "❌ Сначала микс")
+
     elif action == "release":
         ok, left = spend_energy(uid, RELEASE_ENERGY_COST)
         if not ok:
-            await call.message.edit_text(f"⚡ Недостаточно энергии: {left}", reply_markup=track_kb())
+            await call.message.edit_text(
+                f"⚡ Недостаточно энергии: {left}/{energy_max(get_user(uid))}",
+                reply_markup=track_kb()
+            )
             await call.answer()
             return
 
@@ -350,7 +372,8 @@ async def track(call: types.CallbackQuery):
         cursor.execute("UPDATE users SET balance = balance + ?, fame = fame + 3 WHERE user_id=?", (reward, uid))
         save()
         await call.message.edit_text(
-            f"🚀 Релиз!\n⭐ RZT: {rzt}\n💰 +{reward} FL$\n⭐ +3",
+            f"🚀 *Релиз!*\n\n⭐ RZT: {rzt}\n💰 +{reward} FL$\n⭐ +3",
+            parse_mode="Markdown",
             reply_markup=back_kb()
         )
         await call.answer()
