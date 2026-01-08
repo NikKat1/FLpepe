@@ -1,530 +1,309 @@
-# -*- coding: utf-8 -*-
-import asyncio
 import os
+import shutil
 import sqlite3
-import time
 import random
-from typing import Optional
-
+from datetime import datetime
 from aiogram import Bot, Dispatcher, types
-from aiogram.filters import Command
-from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from aiogram.utils import executor
 
-# ================= НАСТРОЙКИ =================
-BOT_TOKEN = os.getenv("BOT_TOKEN") or "8555749676:AAEpbQjH3a7Hv8R9I5pXI2gVTyUdOtTSNQI"
+# ====== НАСТРОЙКИ ======
+TOKEN = os.getenv("TOKEN")
 
-ENERGY_BASE = 20
-DAILY_MIN = 100
-DAILY_MAX = 300
+# ====== ЗАЩИТА БАЗЫ ======
+BASE_DIR = "/data"
+DB_PATH = os.path.join(BASE_DIR, "flpepe.db")
+BACKUP_DIR = os.path.join(BASE_DIR, "backup")
 
-PASSIVE_INCOME_PER_FAME = 2     # доход за 1 популярность в день
-LEVEL_STEP = 20                # каждые 20 популярности = уровень
+def ensure_database():
+    if not os.path.exists(BASE_DIR):
+        os.makedirs(BASE_DIR)
+    if not os.path.exists(BACKUP_DIR):
+        os.makedirs(BACKUP_DIR)
+    if not os.path.exists(DB_PATH):
+        open(DB_PATH, "w").close()
+    try:
+        if os.path.getsize(DB_PATH) > 0:
+            ts = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+            shutil.copy(DB_PATH, os.path.join(BACKUP_DIR, f"flpepe_backup_{ts}.db"))
+    except Exception:
+        pass
 
-# МАГАЗИН (ЦЕНЫ)
-SHOP = {
-    "energy_5":   {"title": "⚡ +5 энергии",       "price": 500,  "energy": 5},
-    "energy_10":  {"title": "⚡ +10 энергии",      "price": 900,  "energy": 10},
-    "fame_10":    {"title": "⭐ +10 популярности", "price": 800,  "fame": 10},
-    "fame_25":    {"title": "🌟 +25 популярности", "price": 1800, "fame": 25},
-    "role_artist":   {"title": "🎤 Роль Artist",   "price": 2000, "role": "artist"},
-    "role_producer": {"title": "🎧 Роль Producer", "price": 2000, "role": "producer"},
-    "label":      {"title": "🏷 Купить лейбл",     "price": 5000, "label": True}
-}
-
-# ================= ИНИЦИАЛИЗАЦИЯ =================
-bot = Bot(token=BOT_TOKEN)
-dp = Dispatcher()
-
-# ================= БАЗА (ПЕРСИСТЕНТНАЯ) =================
-DB_DIR = "/data"
-DB_PATH = f"{DB_DIR}/flpepe.db"
-os.makedirs(DB_DIR, exist_ok=True)
+ensure_database()
 
 conn = sqlite3.connect(DB_PATH, check_same_thread=False)
 cursor = conn.cursor()
 
-# ================= ТАБЛИЦЫ =================
+# ====== ТАБЛИЦЫ ======
 cursor.execute("""
 CREATE TABLE IF NOT EXISTS users (
     user_id INTEGER PRIMARY KEY,
     name TEXT,
-    username TEXT,
     balance INTEGER DEFAULT 100,
-    fame INTEGER DEFAULT 0,
+    popularity INTEGER DEFAULT 0,
     energy INTEGER DEFAULT 20,
     role TEXT DEFAULT 'none',
-    label_name TEXT DEFAULT NULL,
-    last_daily INTEGER DEFAULT 0,
-    last_income INTEGER DEFAULT 0
+    label TEXT DEFAULT '',
+    bit INTEGER DEFAULT 0,
+    vocal INTEGER DEFAULT 0,
+    aranj INTEGER DEFAULT 0,
+    mix INTEGER DEFAULT 0,
+    cover INTEGER DEFAULT 0
 )
 """)
 
 cursor.execute("""
-CREATE TABLE IF NOT EXISTS tracks (
+CREATE TABLE IF NOT EXISTS releases (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER,
-    beat INTEGER DEFAULT 0,
-    vocal INTEGER DEFAULT 0,
-    arrange INTEGER DEFAULT 0,
-    mix INTEGER DEFAULT 0,
-    cover INTEGER DEFAULT 0,
-    released INTEGER DEFAULT 0,
-    rzt INTEGER DEFAULT 0,
-    created_at INTEGER
-)
-""")
-
-cursor.execute("""
-CREATE TABLE IF NOT EXISTS battles (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    user1 INTEGER,
-    user2 INTEGER,
-    winner INTEGER,
-    created_at INTEGER
+    rzt INTEGER,
+    income INTEGER,
+    popularity INTEGER,
+    created_at TEXT
 )
 """)
 
 conn.commit()
 
-# ================= УТИЛИТЫ =================
-def now():
-    return int(time.time())
+# ====== BOT ======
+bot = Bot(token=TOKEN)
+dp = Dispatcher(bot)
 
-def save():
-    conn.commit()
-
-def get_name(user: Optional[types.User]):
-    if not user:
-        return "Без имени"
+# ====== ВСПОМОГАТЕЛЬНОЕ ======
+def get_name(user: types.User):
     return user.full_name if user.full_name else "Без имени"
 
-def get_level(fame: int):
-    return fame // LEVEL_STEP + 1
+def ensure_user(uid: int, tg_user: types.User):
+    cursor.execute("SELECT 1 FROM users WHERE user_id=?", (uid,))
+    if not cursor.fetchone():
+        cursor.execute("INSERT INTO users (user_id, name) VALUES (?, ?)", (uid, get_name(tg_user)))
+        conn.commit()
 
-# ================= ПОЛЬЗОВАТЕЛИ =================
-def get_user(uid, tg_user: Optional[types.User] = None):
-    cursor.execute("SELECT * FROM users WHERE user_id = ?", (uid,))
-    user = cursor.fetchone()
+def get_user(uid):
+    cursor.execute("SELECT * FROM users WHERE user_id=?", (uid,))
+    return cursor.fetchone()
 
-    name = get_name(tg_user)
-    username = tg_user.username if tg_user and tg_user.username else None
+def get_last_release(uid):
+    cursor.execute("SELECT rzt, popularity FROM releases WHERE user_id=? ORDER BY id DESC LIMIT 1", (uid,))
+    return cursor.fetchone()
 
-    if not user:
-        cursor.execute(
-            "INSERT INTO users (user_id, name, username) VALUES (?, ?, ?)",
-            (uid, name, username)
-        )
-        save()
-        cursor.execute("SELECT * FROM users WHERE user_id = ?", (uid,))
-        return cursor.fetchone()
-
-    updated = False
-    if name and user[1] != name:
-        cursor.execute("UPDATE users SET name = ? WHERE user_id = ?", (name, uid))
-        updated = True
-    if username and user[2] != username:
-        cursor.execute("UPDATE users SET username = ? WHERE user_id = ?", (username, uid))
-        updated = True
-
-    if updated:
-        save()
-        cursor.execute("SELECT * FROM users WHERE user_id = ?", (uid,))
-        return cursor.fetchone()
-
-    return user
-
-# ================= ТРЕКИ =================
-def create_new_track(uid):
-    cursor.execute("""
-        INSERT INTO tracks (user_id, created_at)
-        VALUES (?, ?)
-    """, (uid, now()))
-    save()
-
-def get_current_track(uid):
-    cursor.execute("""
-        SELECT * FROM tracks
-        WHERE user_id=? ORDER BY id DESC LIMIT 1
-    """, (uid,))
-    track = cursor.fetchone()
-    if not track:
-        create_new_track(uid)
-        cursor.execute("""
-            SELECT * FROM tracks
-            WHERE user_id=? ORDER BY id DESC LIMIT 1
-        """, (uid,))
-        return cursor.fetchone()
-    return track
-
-# ================= ЗАЩИТА КНОПОК =================
-# В чатах — защита от чужих пользователей. В каналах/от имени чата — разрешено.
-def check_owner(call: types.CallbackQuery):
-    try:
-        owner_id = int(call.data.split(":")[-1])
-        if call.from_user and call.from_user.id == owner_id:
-            return True
-        if call.message and call.message.sender_chat:
-            return True
-        return False
-    except:
-        return False
-
-# ================= КНОПКИ =================
-def main_kb(owner_id: int):
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [
-            InlineKeyboardButton(text="🎤 Профиль", callback_data=f"profile:{owner_id}"),
-            InlineKeyboardButton(text="🎵 Трек", callback_data=f"track:{owner_id}")
-        ],
-        [
-            InlineKeyboardButton(text="⚔ Баттл", callback_data=f"battle:{owner_id}"),
-            InlineKeyboardButton(text="🏷 Лейбл", callback_data=f"label:{owner_id}")
-        ],
-        [
-            InlineKeyboardButton(text="🏆 Топ", callback_data=f"top:{owner_id}"),
-            InlineKeyboardButton(text="⚡ Энергия", callback_data=f"energy:{owner_id}")
-        ],
-        [
-            InlineKeyboardButton(text="💰 Бонус", callback_data=f"daily:{owner_id}"),
-            InlineKeyboardButton(text="📈 Доход", callback_data=f"income:{owner_id}")
-        ],
-        [
-            InlineKeyboardButton(text="🛒 Магазин", callback_data=f"shop:{owner_id}")
-        ]
-    ])
-
-def back_kb(owner_id: int):
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="⬅ Назад", callback_data=f"menu:{owner_id}")]
-    ])
-
-def track_kb(owner_id: int):
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [
-            InlineKeyboardButton(text="🎼 Бит", callback_data=f"beat:{owner_id}"),
-            InlineKeyboardButton(text="🎤 Вокал", callback_data=f"vocal:{owner_id}")
-        ],
-        [
-            InlineKeyboardButton(text="🎼 Аранж", callback_data=f"arrange:{owner_id}"),
-            InlineKeyboardButton(text="🎚 Микс", callback_data=f"mix:{owner_id}")
-        ],
-        [
-            InlineKeyboardButton(text="🖼 Обложка", callback_data=f"cover:{owner_id}"),
-            InlineKeyboardButton(text="🚀 Релиз", callback_data=f"release:{owner_id}")
-        ],
-        [
-            InlineKeyboardButton(text="📜 История релизов", callback_data=f"releases:{owner_id}")
-        ],
-        [InlineKeyboardButton(text="⬅ Назад", callback_data=f"menu:{owner_id}")]
-    ])
-
-def shop_kb(owner_id: int):
-    kb = []
-    for key, item in SHOP.items():
-        kb.append([
-            InlineKeyboardButton(
-                text=f"{item['title']} — {item['price']} FL$",
-                callback_data=f"buy:{key}:{owner_id}"
-            )
-        ])
-    kb.append([InlineKeyboardButton(text="⬅ Назад", callback_data=f"menu:{owner_id}")])
-    return InlineKeyboardMarkup(inline_keyboard=kb)
-
-# ================= КОМАНДЫ =================
-@dp.message(Command("start"))
-async def start(message: types.Message):
-    owner_id = message.sender_chat.id if message.sender_chat else message.from_user.id
-    get_user(message.from_user.id, message.from_user)
-    await message.answer(
-        "🎧 *FL ПЕПЕ — Музыкальная экономика*",
-        parse_mode="Markdown",
-        reply_markup=main_kb(owner_id)
+# ====== КНОПКИ ======
+def main_kb():
+    kb = InlineKeyboardMarkup(row_width=2)
+    kb.add(
+        InlineKeyboardButton("🎤 Профиль", callback_data="profile"),
+        InlineKeyboardButton("🎵 Трек", callback_data="track"),
+        InlineKeyboardButton("⚔ Баттл", callback_data="battle"),
+        InlineKeyboardButton("🏷 Лейбл", callback_data="label"),
+        InlineKeyboardButton("🏆 Топ", callback_data="top"),
+        InlineKeyboardButton("⚡ Энергия", callback_data="energy"),
+        InlineKeyboardButton("💰 Бонус", callback_data="bonus"),
+        InlineKeyboardButton("📈 Доход", callback_data="income"),
+        InlineKeyboardButton("🛒 Магазин", callback_data="shop"),
     )
+    return kb
 
-# ================= CALLBACK =================
-@dp.callback_query()
+def back_kb():
+    return InlineKeyboardMarkup().add(InlineKeyboardButton("⬅ Назад", callback_data="back"))
+
+def track_kb():
+    kb = InlineKeyboardMarkup(row_width=2)
+    kb.add(
+        InlineKeyboardButton("🎼 Бит", callback_data="bit"),
+        InlineKeyboardButton("🎤 Вокал", callback_data="vocal"),
+        InlineKeyboardButton("🎼 Аранж", callback_data="aranj"),
+        InlineKeyboardButton("🎚 Микс", callback_data="mix"),
+        InlineKeyboardButton("🖼 Обложка", callback_data="cover"),
+        InlineKeyboardButton("🚀 Релиз", callback_data="release"),
+        InlineKeyboardButton("⬅ Назад", callback_data="back")
+    )
+    return kb
+
+def shop_kb():
+    kb = InlineKeyboardMarkup(row_width=1)
+    kb.add(
+        InlineKeyboardButton("⚡ +5 энергии — 50 FL$", callback_data="buy_energy5"),
+        InlineKeyboardButton("⚡ +10 энергии — 90 FL$", callback_data="buy_energy10"),
+        InlineKeyboardButton("⭐ +10 популярности — 100 FL$", callback_data="buy_pop10"),
+        InlineKeyboardButton("⭐ +25 популярности — 200 FL$", callback_data="buy_pop25"),
+        InlineKeyboardButton("🏷 Купить лейбл — 500 FL$", callback_data="buy_label"),
+        InlineKeyboardButton("⬅ Назад", callback_data="back")
+    )
+    return kb
+
+def battle_kb():
+    kb = InlineKeyboardMarkup(row_width=1)
+    kb.add(
+        InlineKeyboardButton("⚔ Найти соперника", callback_data="battle_find"),
+        InlineKeyboardButton("⬅ Назад", callback_data="back")
+    )
+    return kb
+
+# ====== КОМАНДЫ ======
+@dp.message_handler(commands=["start"])
+async def start(message: types.Message):
+    ensure_user(message.from_user.id, message.from_user)
+    await message.answer("🎧 *FL ПЕПЕ — Музыкальная экономика*\nВыбери действие:", parse_mode="Markdown", reply_markup=main_kb())
+
+# ====== CALLBACK ======
+@dp.callback_query_handler(lambda c: True)
 async def callbacks(call: types.CallbackQuery):
-    if not check_owner(call):
-        await call.answer("⛔ Это не твоя кнопка", show_alert=True)
-        return
-
-    data = call.data.split(":")
-    action = data[0]
-    owner_id = int(data[-1])
     uid = call.from_user.id
-    u = get_user(uid, call.from_user)
+    ensure_user(uid, call.from_user)
+    user = get_user(uid)
 
-    if action == "menu":
-        await call.message.edit_text("🎧 Панель", reply_markup=main_kb(owner_id))
-
-    elif action == "profile":
-        level = get_level(u[4])
-        await call.message.edit_text(
-            f"🎤 *Профиль*\n\n"
-            f"👤 {u[1]}\n"
-            f"🎮 Уровень: {level}\n"
-            f"💰 Баланс: {u[3]} FL$\n"
-            f"⭐ Популярность: {u[4]}\n"
-            f"⚡ Энергия: {u[5]}/{ENERGY_BASE}\n"
-            f"🎭 Роль: {u[6]}\n"
-            f"🏷 Лейбл: {u[7] or '—'}",
-            parse_mode="Markdown",
-            reply_markup=back_kb(owner_id)
+    if call.data == "profile":
+        text = (
+            f"🎤 *Профиль*\n"
+            f"👤 {user[1]}\n"
+            f"💰 Баланс: {user[2]} FL$\n"
+            f"⭐ Популярность: {user[3]}\n"
+            f"⚡ Энергия: {user[4]}/20\n"
+            f"🎭 Роль: {user[5]}\n"
+            f"🏷 Лейбл: {user[6] if user[6] else '—'}"
         )
+        await call.message.edit_text(text, parse_mode="Markdown", reply_markup=back_kb())
 
-    # ===== МАГАЗИН =====
-    elif action == "shop":
-        await call.message.edit_text(
-            "🛒 *Магазин*\n\nВыбери улучшение:",
-            parse_mode="Markdown",
-            reply_markup=shop_kb(owner_id)
-        )
+    elif call.data == "track":
+        await call.message.edit_text("🎵 *Создание трека*", parse_mode="Markdown", reply_markup=track_kb())
 
-    elif action == "buy":
-        item_key = data[1]
-        item = SHOP.get(item_key)
-        if not item:
-            await call.answer("❌ Товар не найден", show_alert=True)
+    elif call.data in ["bit", "vocal", "aranj", "mix", "cover"]:
+        if user[4] <= 0:
+            await call.answer("⚡ Нет энергии")
             return
+        cursor.execute(f"UPDATE users SET {call.data}=1, energy=energy-1 WHERE user_id=?", (uid,))
+        conn.commit()
+        await call.answer("✅ Этап выполнен")
 
-        if u[3] < item["price"]:
-            await call.answer("❌ Недостаточно средств", show_alert=True)
-            return
-
-        cursor.execute("UPDATE users SET balance = balance - ? WHERE user_id=?", (item["price"], uid))
-
-        if "energy" in item:
-            cursor.execute("UPDATE users SET energy = energy + ? WHERE user_id=?", (item["energy"], uid))
-        if "fame" in item:
-            cursor.execute("UPDATE users SET fame = fame + ? WHERE user_id=?", (item["fame"], uid))
-        if "role" in item:
-            cursor.execute("UPDATE users SET role = ? WHERE user_id=?", (item["role"], uid))
-        if "label" in item:
-            # куплен лейбл, имя задаётся сообщением
-            cursor.execute("UPDATE users SET label_name = '' WHERE user_id=?", (uid,))
-
-        save()
-
-        await call.answer("✅ Покупка успешна!", show_alert=True)
-        await call.message.edit_text(
-            "🛒 *Магазин*\n\nПокупка совершена.",
-            parse_mode="Markdown",
-            reply_markup=shop_kb(owner_id)
-        )
-
-    # ===== ЛЕЙБЛ =====
-    elif action == "label":
-        if u[7] is None:
+    elif call.data == "release":
+        if all(user[i] == 1 for i in range(7, 12)):
+            rzt = random.choice([30, 60, 90])
+            income = rzt * 10
+            pop = rzt // 3
+            cursor.execute("INSERT INTO releases (user_id, rzt, income, popularity, created_at) VALUES (?, ?, ?, ?, ?)",
+                           (uid, rzt, income, pop, datetime.now().isoformat()))
+            cursor.execute("""
+                UPDATE users SET balance=balance+?, popularity=popularity+?,
+                bit=0, vocal=0, aranj=0, mix=0, cover=0 WHERE user_id=?
+            """, (income, pop, uid))
+            conn.commit()
             await call.message.edit_text(
-                "🏷 *Лейбл*\n\nУ тебя ещё нет лейбла.\nКупи его в магазине.",
-                parse_mode="Markdown",
-                reply_markup=back_kb(owner_id)
-            )
-        elif u[7] == "":
-            await call.message.edit_text(
-                "🏷 *Лейбл куплен!*\n\nТеперь напиши название лейбла в ответ на это сообщение.",
-                parse_mode="Markdown",
-                reply_markup=back_kb(owner_id)
+                f"🚀 *Релиз состоялся!*\n\n🎧 RZT: {rzt}\n💰 Доход: {income} FL$\n⭐ Популярность: +{pop}",
+                parse_mode="Markdown", reply_markup=back_kb()
             )
         else:
-            await call.message.edit_text(
-                f"🏷 *Твой лейбл*\n\nНазвание: {u[7]}",
-                parse_mode="Markdown",
-                reply_markup=back_kb(owner_id)
-            )
+            await call.answer("❌ Не все этапы выполнены")
 
-    # ===== ТРЕК =====
-    elif action == "track":
-        await call.message.edit_text(
-            "🎵 *Создание трека*\n\nБит → Вокал → Аранж → Микс → Обложка → Релиз",
-            parse_mode="Markdown",
-            reply_markup=track_kb(owner_id)
-        )
+    elif call.data == "battle":
+        await call.message.edit_text("⚔ *Баттлы по последнему релизу*\nУчитываются: RZT + популярность.",
+                                     parse_mode="Markdown", reply_markup=battle_kb())
 
-    elif action in ["beat", "vocal", "arrange", "mix", "cover"]:
-        track = get_current_track(uid)
-        stage_index = {"beat": 2, "vocal": 3, "arrange": 4, "mix": 5, "cover": 6}
-        idx = stage_index[action]
-
-        if idx > 2 and track[idx - 1] == 0:
-            await call.answer("⚠ Сначала предыдущий этап", show_alert=True)
-            return
-        if track[idx] == 1:
-            await call.answer("✅ Уже выполнено", show_alert=True)
-            return
-
-        cursor.execute(f"UPDATE tracks SET {action}=1 WHERE id=?", (track[0],))
-        save()
-        await call.message.edit_text(
-            f"✅ Этап *{action.upper()}* завершён!",
-            parse_mode="Markdown",
-            reply_markup=track_kb(owner_id)
-        )
-
-    elif action == "release":
-        track = get_current_track(uid)
-        if not all([track[2], track[3], track[4], track[5], track[6]]):
-            await call.answer("⚠ Пройди все этапы", show_alert=True)
-            return
-        if track[7] == 1:
-            await call.answer("🚀 Уже выпущено", show_alert=True)
-            return
-
-        rzt = random.choice([30, 60, 90])
-        fame_add = rzt // 3
-        money_add = rzt * 10
-
-        cursor.execute("UPDATE tracks SET released=1, rzt=? WHERE id=?", (rzt, track[0]))
-        cursor.execute(
-            "UPDATE users SET fame = fame + ?, balance = balance + ? WHERE user_id=?",
-            (fame_add, money_add, uid)
-        )
-        save()
-
-        await call.message.edit_text(
-            f"🚀 *Релиз трека!*\n\n"
-            f"🎧 RZT: *{rzt}*\n"
-            f"⭐ Популярность: +{fame_add}\n"
-            f"💰 Доход: +{money_add} FL$",
-            parse_mode="Markdown",
-            reply_markup=back_kb(owner_id)
-        )
-
-    elif action == "releases":
+    elif call.data == "battle_find":
+        # Ищем случайного соперника с релизом
         cursor.execute("""
-            SELECT rzt, created_at FROM tracks
-            WHERE user_id=? AND released=1
-            ORDER BY id DESC LIMIT 10
-        """, (uid,))
-        rows = cursor.fetchall()
-        text = "📜 *История релизов*\n\n"
-        if not rows:
-            text += "Пока нет релизов."
-        else:
-            for i, (rzt, t) in enumerate(rows, 1):
-                text += f"{i}. RZT {rzt} | {time.strftime('%d.%m.%Y', time.localtime(t))}\n"
-        await call.message.edit_text(text, parse_mode="Markdown", reply_markup=back_kb(owner_id))
-
-    # ===== БАТТЛ =====
-    elif action == "battle":
-        cursor.execute("""
-            SELECT user_id, fame FROM users
-            WHERE user_id != ?
+            SELECT DISTINCT u.user_id FROM users u
+            JOIN releases r ON r.user_id = u.user_id
+            WHERE u.user_id != ?
             ORDER BY RANDOM() LIMIT 1
         """, (uid,))
-        enemy = cursor.fetchone()
-        if not enemy:
-            await call.answer("❌ Нет соперников", show_alert=True)
+        row = cursor.fetchone()
+        if not row:
+            await call.answer("❌ Нет соперников с релизами")
             return
 
-        enemy_id, enemy_fame = enemy
-        cursor.execute("""
-            SELECT rzt FROM tracks
-            WHERE user_id=? AND released=1
-            ORDER BY id DESC LIMIT 1
-        """, (uid,))
-        my_rzt = cursor.fetchone()
-        my_rzt = my_rzt[0] if my_rzt else 0
+        enemy_id = row[0]
+        my_rel = get_last_release(uid)
+        en_rel = get_last_release(enemy_id)
+        if not my_rel or not en_rel:
+            await call.answer("❌ У кого-то нет релиза")
+            return
 
-        my_score = u[4] + my_rzt
-        enemy_score = enemy_fame + random.randint(0, 100)
+        my_score = my_rel[0] + my_rel[1]
+        en_score = en_rel[0] + en_rel[1]
 
-        if my_score >= enemy_score:
-            reward = 500
-            cursor.execute("UPDATE users SET balance = balance + ?, fame = fame + 5 WHERE user_id=?", (reward, uid))
-            result = "🏆 Ты победил!"
+        if my_score > en_score:
+            win = True
+            reward = 100
+            cursor.execute("UPDATE users SET balance=balance+100, popularity=popularity+5 WHERE user_id=?", (uid,))
+        elif my_score < en_score:
+            win = False
+            reward = 0
         else:
-            reward = 200
-            cursor.execute("UPDATE users SET balance = balance + ? WHERE user_id=?", (reward, enemy_id))
-            result = "💀 Ты проиграл"
+            win = None
+            reward = 50
+            cursor.execute("UPDATE users SET balance=balance+50 WHERE user_id=?", (uid,))
 
-        cursor.execute("""
-            INSERT INTO battles (user1, user2, winner, created_at)
-            VALUES (?, ?, ?, ?)
-        """, (uid, enemy_id, uid if my_score >= enemy_score else enemy_id, now()))
-        save()
+        conn.commit()
 
-        await call.message.edit_text(
-            f"⚔ *Баттл треков*\n\n"
-            f"{result}\n"
-            f"🎧 Твой счёт: {my_score}\n"
-            f"🎵 Соперник: {enemy_score}\n"
-            f"💰 Награда победителю: {reward} FL$",
-            parse_mode="Markdown",
-            reply_markup=back_kb(owner_id)
-        )
+        if win is True:
+            text = f"🏆 *Победа в баттле!*\nТвоя оценка: {my_score}\nСоперник: {en_score}\n💰 +{reward} FL$\n⭐ +5"
+        elif win is False:
+            text = f"❌ *Поражение*\nТвоя оценка: {my_score}\nСоперник: {en_score}"
+        else:
+            text = f"🤝 *Ничья*\nТвоя оценка: {my_score}\nСоперник: {en_score}\n💰 +{reward} FL$"
 
-    # ===== ТОП =====
-    elif action == "top":
-        cursor.execute("SELECT name, fame, balance FROM users ORDER BY fame DESC LIMIT 10")
-        rows = cursor.fetchall()
-        text = "🏆 *ТОП АРТИСТОВ*\n\n"
-        for i, (name, fame, balance) in enumerate(rows, 1):
-            nm = name if name and name.lower() != "none" else "Без имени"
-            text += f"{i}. {nm} — ⭐ {fame} | 💰 {balance} FL$\n"
-        await call.message.edit_text(text, parse_mode="Markdown", reply_markup=back_kb(owner_id))
+        await call.message.edit_text(text, parse_mode="Markdown", reply_markup=back_kb())
 
-    # ===== БОНУС =====
-    elif action == "daily":
-        if now() - (u[8] or 0) < 24 * 3600:
-            await call.answer("⏳ Бонус уже получен сегодня", show_alert=True)
+    elif call.data == "label":
+        if user[6]:
+            await call.message.edit_text(f"🏷 *Твой лейбл:* {user[6]}", parse_mode="Markdown", reply_markup=back_kb())
+        else:
+            await call.message.edit_text("🏷 *У тебя нет лейбла.*\nКупи его в магазине.", parse_mode="Markdown", reply_markup=back_kb())
+
+    elif call.data == "shop":
+        await call.message.edit_text("🛒 *Магазин*", parse_mode="Markdown", reply_markup=shop_kb())
+
+    elif call.data.startswith("buy_"):
+        ok = False
+        if call.data == "buy_energy5" and user[2] >= 50:
+            cursor.execute("UPDATE users SET balance=balance-50, energy=energy+5 WHERE user_id=?", (uid,))
+            ok = True
+        elif call.data == "buy_energy10" and user[2] >= 90:
+            cursor.execute("UPDATE users SET balance=balance-90, energy=energy+10 WHERE user_id=?", (uid,))
+            ok = True
+        elif call.data == "buy_pop10" and user[2] >= 100:
+            cursor.execute("UPDATE users SET balance=balance-100, popularity=popularity+10 WHERE user_id=?", (uid,))
+            ok = True
+        elif call.data == "buy_pop25" and user[2] >= 200:
+            cursor.execute("UPDATE users SET balance=balance-200, popularity=popularity+25 WHERE user_id=?", (uid,))
+            ok = True
+        elif call.data == "buy_label" and user[2] >= 500 and not user[6]:
+            cursor.execute("UPDATE users SET balance=balance-500, label='Мой лейбл' WHERE user_id=?", (uid,))
+            ok = True
+
+        if not ok:
+            await call.answer("❌ Недостаточно средств или уже куплено")
             return
-        reward = random.randint(DAILY_MIN, DAILY_MAX)
-        cursor.execute(
-            "UPDATE users SET balance = balance + ?, fame = fame + 1, last_daily = ? WHERE user_id = ?",
-            (reward, now(), uid)
-        )
-        save()
-        await call.message.edit_text(
-            f"🎁 *Ежедневный бонус*\n\n💰 +{reward} FL$\n⭐ +1",
-            parse_mode="Markdown",
-            reply_markup=back_kb(owner_id)
-        )
 
-    # ===== ДОХОД =====
-    elif action == "income":
-        if now() - (u[9] or 0) < 24 * 3600:
-            await call.answer("⏳ Доход уже получен сегодня", show_alert=True)
-            return
-        income = u[4] * PASSIVE_INCOME_PER_FAME
-        cursor.execute(
-            "UPDATE users SET balance = balance + ?, last_income=? WHERE user_id=?",
-            (income, now(), uid)
-        )
-        save()
-        await call.message.edit_text(
-            f"📈 *Пассивный доход*\n\n💰 +{income} FL$ за популярность",
-            parse_mode="Markdown",
-            reply_markup=back_kb(owner_id)
-        )
+        conn.commit()
+        await call.answer("✅ Покупка успешна")
 
-    # ===== ЭНЕРГИЯ =====
-    elif action == "energy":
-        await call.message.edit_text(
-            f"⚡ *Энергия*\n\nТекущая: {u[5]}/{ENERGY_BASE}",
-            parse_mode="Markdown",
-            reply_markup=back_kb(owner_id)
-        )
+    elif call.data == "energy":
+        await call.answer(f"⚡ Энергия: {user[4]}/20")
+
+    elif call.data == "bonus":
+        cursor.execute("UPDATE users SET balance=balance+50 WHERE user_id=?", (uid,))
+        conn.commit()
+        await call.answer("💰 +50 FL$")
+
+    elif call.data == "income":
+        cursor.execute("SELECT SUM(income) FROM releases WHERE user_id=?", (uid,))
+        total = cursor.fetchone()[0] or 0
+        await call.message.edit_text(f"📈 *Доход всего:* {total} FL$", parse_mode="Markdown", reply_markup=back_kb())
+
+    elif call.data == "top":
+        cursor.execute("SELECT name, popularity FROM users ORDER BY popularity DESC LIMIT 5")
+        top = cursor.fetchall()
+        text = "🏆 *Топ артистов:*\n"
+        for i, u in enumerate(top, 1):
+            text += f"{i}. {u[0]} — ⭐ {u[1]}\n"
+        await call.message.edit_text(text, parse_mode="Markdown", reply_markup=back_kb())
+
+    elif call.data == "back":
+        await call.message.edit_text("🎧 *FL ПЕПЕ — Музыкальная экономика*", parse_mode="Markdown", reply_markup=main_kb())
 
     await call.answer()
 
-# ================= ИМЯ ЛЕЙБЛА (ТОЛЬКО ПОСЛЕ ПОКУПКИ) =================
-@dp.message()
-async def set_label_name(message: types.Message):
-    uid = message.from_user.id
-    u = get_user(uid, message.from_user)
-    if u[7] == "":
-        label_name = message.text.strip()
-        if len(label_name) < 2:
-            await message.answer("❌ Слишком короткое название.")
-            return
-        cursor.execute("UPDATE users SET label_name=? WHERE user_id=?", (label_name, uid))
-        save()
-        await message.answer(f"🏷 Лейбл создан: *{label_name}*", parse_mode="Markdown")
-
-# ================= ЗАПУСК =================
-async def main():
-    await dp.start_polling(bot)
-
+# ====== ЗАПУСК ======
 if __name__ == "__main__":
-    asyncio.run(main())
+    executor.start_polling(dp, skip_updates=True)
