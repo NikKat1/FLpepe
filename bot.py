@@ -30,7 +30,11 @@ bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
 
 # ================= БАЗА (ПОСТОЯННОЕ ХРАНИЛИЩЕ BOTHOST) =================
-DB_PATH = "/data/flpepe.db"
+DB_DIR = "/data"
+DB_PATH = f"{DB_DIR}/flpepe.db"
+
+# гарантируем, что папка существует
+os.makedirs(DB_DIR, exist_ok=True)
 
 conn = sqlite3.connect(DB_PATH, check_same_thread=False)
 cursor = conn.cursor()
@@ -73,7 +77,7 @@ def get_name(user: Optional[types.User]):
         return "Без имени"
     return user.full_name if user.full_name else "Без имени"
 
-# БЕЗ РЕКУРСИИ
+# БЕЗ РЕКУРСИИ — данные не слетают
 def get_user(uid, tg_user: Optional[types.User] = None):
     cursor.execute("SELECT * FROM users WHERE user_id = ?", (uid,))
     user = cursor.fetchone()
@@ -110,11 +114,11 @@ def check_owner(call: types.CallbackQuery):
     try:
         owner_id = int(call.data.split(":")[-1])
 
-        # 1) Если нажал сам пользователь
+        # 1) если нажал сам пользователь
         if call.from_user and call.from_user.id == owner_id:
             return True
 
-        # 2) Если сообщение отправлено от имени группы/канала
+        # 2) если сообщение отправлено от имени группы/канала
         if call.message and call.message.sender_chat:
             if call.message.sender_chat.id == owner_id:
                 return True
@@ -168,7 +172,6 @@ def shop_kb(owner_id: int):
 # ================= КОМАНДЫ =================
 @dp.message(Command("start"))
 async def start(message: types.Message):
-    # Если отправлено от лица канала/группы
     owner_id = message.sender_chat.id if message.sender_chat else message.from_user.id
     get_user(message.from_user.id, message.from_user)
     await message.answer("🎧 *FL ПЕПЕ — Музыкальная экономика*", parse_mode="Markdown", reply_markup=main_kb(owner_id))
@@ -199,7 +202,7 @@ async def callbacks(call: types.CallbackQuery):
     action, owner_id = call.data.split(":")
     owner_id = int(owner_id)
 
-    # Всегда берём профиль реального пользователя
+    # профиль всегда берём реального пользователя
     u = get_user(call.from_user.id, call.from_user)
 
     if action == "menu":
