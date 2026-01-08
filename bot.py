@@ -33,7 +33,6 @@ dp = Dispatcher()
 DB_DIR = "/data"
 DB_PATH = f"{DB_DIR}/flpepe.db"
 
-# гарантируем, что папка существует
 os.makedirs(DB_DIR, exist_ok=True)
 
 conn = sqlite3.connect(DB_PATH, check_same_thread=False)
@@ -77,7 +76,7 @@ def get_name(user: Optional[types.User]):
         return "Без имени"
     return user.full_name if user.full_name else "Без имени"
 
-# БЕЗ РЕКУРСИИ — данные не слетают
+# БЕЗ РЕКУРСИИ
 def get_user(uid, tg_user: Optional[types.User] = None):
     cursor.execute("SELECT * FROM users WHERE user_id = ?", (uid,))
     user = cursor.fetchone()
@@ -109,19 +108,19 @@ def get_user(uid, tg_user: Optional[types.User] = None):
 
     return user
 
-# ================= ЗАЩИТА КНОПОК (ПОЛЬЗОВАТЕЛЬ ИЛИ ЧАТ/КАНАЛ) =================
+# ================= ЗАЩИТА КНОПОК =================
+# 🔒 Только от других пользователей, для чатов НЕ блокируем
 def check_owner(call: types.CallbackQuery):
     try:
         owner_id = int(call.data.split(":")[-1])
 
-        # 1) если нажал сам пользователь
+        # если нажал сам пользователь
         if call.from_user and call.from_user.id == owner_id:
             return True
 
-        # 2) если сообщение отправлено от имени группы/канала
+        # если сообщение от имени группы/канала — разрешаем
         if call.message and call.message.sender_chat:
-            if call.message.sender_chat.id == owner_id:
-                return True
+            return True
 
         return False
     except:
@@ -202,7 +201,6 @@ async def callbacks(call: types.CallbackQuery):
     action, owner_id = call.data.split(":")
     owner_id = int(owner_id)
 
-    # профиль всегда берём реального пользователя
     u = get_user(call.from_user.id, call.from_user)
 
     if action == "menu":
