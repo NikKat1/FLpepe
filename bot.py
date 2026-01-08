@@ -91,6 +91,7 @@ def get_name(user: Optional[types.User]):
         return "Без имени"
     return user.full_name if user.full_name else "Без имени"
 
+# ВАЖНО: БЕЗ РЕКУРСИИ
 def get_user(uid, tg_user: Optional[types.User] = None):
     cursor.execute("SELECT * FROM users WHERE user_id = ?", (uid,))
     user = cursor.fetchone()
@@ -104,15 +105,23 @@ def get_user(uid, tg_user: Optional[types.User] = None):
             (uid, name, username)
         )
         save()
-        return get_user(uid, tg_user)
+        cursor.execute("SELECT * FROM users WHERE user_id = ?", (uid,))
+        return cursor.fetchone()
 
+    updated = False
     if name and user[1] != name:
         cursor.execute("UPDATE users SET name = ? WHERE user_id = ?", (name, uid))
+        updated = True
     if username and user[2] != username:
         cursor.execute("UPDATE users SET username = ? WHERE user_id = ?", (username, uid))
+        updated = True
 
-    save()
-    return get_user(uid, tg_user)
+    if updated:
+        save()
+        cursor.execute("SELECT * FROM users WHERE user_id = ?", (uid,))
+        return cursor.fetchone()
+
+    return user
 
 def get_track(uid):
     cursor.execute("SELECT stage, rzt_score FROM tracks WHERE user_id = ?", (uid,))
