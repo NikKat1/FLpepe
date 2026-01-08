@@ -21,7 +21,6 @@ DAILY_MAX = 300
 
 RELEASE_REWARD = {30: 150, 60: 300, 90: 600}
 
-# 💰 ЭКОНОМИКА МАГАЗИНА
 SHOP = {
     "energy":      {"name": "⚡ +5 энергии",        "price": 500,  "energy": 5},
     "energy_big":  {"name": "⚡ +10 энергии",       "price": 900,  "energy": 10},
@@ -57,25 +56,14 @@ CREATE TABLE IF NOT EXISTS users (
 )
 """)
 
-cursor.execute("""
-CREATE TABLE IF NOT EXISTS tracks (
-    user_id INTEGER PRIMARY KEY,
-    stage TEXT,
-    rzt_score INTEGER DEFAULT NULL
-)
-""")
-
 conn.commit()
 
 # ================= УТИЛИТЫ ==================
-def now():
-    return int(time.time())
-
-def save():
-    conn.commit()
+def now(): return int(time.time())
+def save(): conn.commit()
 
 def get_name(user: types.User):
-    if user is None:
+    if not user:
         return "Без имени"
     name = (user.full_name or "").strip()
     return name if name else "Без имени"
@@ -83,23 +71,18 @@ def get_name(user: types.User):
 def get_user(uid, tg_user=None):
     cursor.execute("SELECT * FROM users WHERE user_id = ?", (uid,))
     user = cursor.fetchone()
-
-    tg_name = get_name(tg_user)
+    name = get_name(tg_user)
 
     if not user:
         cursor.execute(
             "INSERT INTO users (user_id, name, last_energy) VALUES (?, ?, ?)",
-            (uid, tg_name, now())
+            (uid, name, now())
         )
         save()
         return get_user(uid, tg_user)
 
-    db_name = user[1]
-    if (not db_name or db_name.lower() == "none") and tg_name:
-        cursor.execute("UPDATE users SET name = ? WHERE user_id = ?", (tg_name, uid))
-        save()
-    elif tg_name and db_name != tg_name:
-        cursor.execute("UPDATE users SET name = ? WHERE user_id = ?", (tg_name, uid))
+    if name and user[1] != name:
+        cursor.execute("UPDATE users SET name = ? WHERE user_id = ?", (name, uid))
         save()
 
     return user
@@ -107,41 +90,40 @@ def get_user(uid, tg_user=None):
 def energy_max(user):
     return ENERGY_BASE + (user[9] or 0)
 
-# ================= ЗАЩИТА КНОПОК =================
+# ================= ПРОВЕРКА ВЛАДЕЛЬЦА =================
 def check_owner(call: types.CallbackQuery):
     try:
-        _, uid = call.data.split(":")
-        return int(uid) == call.from_user.id
+        owner_id = int(call.data.split(":")[-1])
+        return call.from_user.id == owner_id
     except:
         return False
 
-# ================= КНОПКИ ==================
-def main_kb(uid):
+# ================= КНОПКИ =================
+def main_kb(owner_id):
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="🎤 Профиль", callback_data=f"menu_profile:{uid}"),
-         InlineKeyboardButton(text="🎵 Трек", callback_data=f"menu_track:{uid}")],
-        [InlineKeyboardButton(text="🏆 Топ", callback_data=f"menu_top:{uid}"),
-         InlineKeyboardButton(text="⚡ Энергия", callback_data=f"menu_energy:{uid}")],
-        [InlineKeyboardButton(text="💰 Бонус", callback_data=f"menu_daily:{uid}"),
-         InlineKeyboardButton(text="🛒 Магазин", callback_data=f"menu_shop:{uid}")]
+        [InlineKeyboardButton("🎤 Профиль", callback_data=f"profile:{owner_id}"),
+         InlineKeyboardButton("🎵 Трек", callback_data=f"track:{owner_id}")],
+        [InlineKeyboardButton("🏆 Топ", callback_data=f"top:{owner_id}"),
+         InlineKeyboardButton("⚡ Энергия", callback_data=f"energy:{owner_id}")],
+        [InlineKeyboardButton("💰 Бонус", callback_data=f"daily:{owner_id}"),
+         InlineKeyboardButton("🛒 Магазин", callback_data=f"shop:{owner_id}")]
     ])
 
-def back_kb(uid):
+def back_kb(owner_id):
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="⬅ Назад", callback_data=f"menu_main:{uid}")]
+        [InlineKeyboardButton("⬅ Назад", callback_data=f"menu:{owner_id}")]
     ])
 
-# 🛒 МАГАЗИН С ЦЕНАМИ
-def shop_kb(uid):
+def shop_kb(owner_id):
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text=f"⚡ +5 энергии — {SHOP['energy']['price']} FL$", callback_data=f"shop_energy:{uid}")],
-        [InlineKeyboardButton(text=f"⚡ +10 энергии — {SHOP['energy_big']['price']} FL$", callback_data=f"shop_energy_big:{uid}")],
-        [InlineKeyboardButton(text=f"⭐ +10 популярности — {SHOP['fame']['price']} FL$", callback_data=f"shop_fame:{uid}")],
-        [InlineKeyboardButton(text=f"🌟 +25 популярности — {SHOP['fame_big']['price']} FL$", callback_data=f"shop_fame_big:{uid}")],
-        [InlineKeyboardButton(text=f"🎤 Роль Artist — {SHOP['artist']['price']} FL$", callback_data=f"shop_artist:{uid}")],
-        [InlineKeyboardButton(text=f"🎧 Роль Producer — {SHOP['producer']['price']} FL$", callback_data=f"shop_producer:{uid}")],
-        [InlineKeyboardButton(text=f"🏷 Купить лейбл — {SHOP['label']['price']} FL$", callback_data=f"shop_label:{uid}")],
-        [InlineKeyboardButton(text="⬅ Назад", callback_data=f"menu_main:{uid}")]
+        [InlineKeyboardButton(f"⚡ +5 энергии — {SHOP['energy']['price']} FL$", callback_data=f"buy_energy:{owner_id}")],
+        [InlineKeyboardButton(f"⚡ +10 энергии — {SHOP['energy_big']['price']} FL$", callback_data=f"buy_energy_big:{owner_id}")],
+        [InlineKeyboardButton(f"⭐ +10 популярности — {SHOP['fame']['price']} FL$", callback_data=f"buy_fame:{owner_id}")],
+        [InlineKeyboardButton(f"🌟 +25 популярности — {SHOP['fame_big']['price']} FL$", callback_data=f"buy_fame_big:{owner_id}")],
+        [InlineKeyboardButton(f"🎤 Роль Artist — {SHOP['artist']['price']} FL$", callback_data=f"buy_artist:{owner_id}")],
+        [InlineKeyboardButton(f"🎧 Роль Producer — {SHOP['producer']['price']} FL$", callback_data=f"buy_producer:{owner_id}")],
+        [InlineKeyboardButton(f"🏷 Купить лейбл — {SHOP['label']['price']} FL$", callback_data=f"buy_label:{owner_id}")],
+        [InlineKeyboardButton("⬅ Назад", callback_data=f"menu:{owner_id}")]
     ])
 
 # ================= КОМАНДЫ =================
@@ -151,90 +133,36 @@ async def start(message: types.Message):
     get_user(uid, message.from_user)
     await message.answer("🎧 *FL ПЕПЕ — Музыкальная экономика*", parse_mode="Markdown", reply_markup=main_kb(uid))
 
-@dp.message(Command("me"))
-async def me(message: types.Message):
-    uid = message.from_user.id
-    u = get_user(uid, message.from_user)
-    text = (
-        f"🎤 *Профиль*\n\n"
-        f"👤 {u[1]}\n"
-        f"💰 Баланс: {u[2]} FL$\n"
-        f"⭐ Популярность: {u[3]}\n"
-        f"⚡ Энергия: {u[5]}/{energy_max(u)}\n"
-        f"🎭 Роль: {u[7]}\n"
-        f"🏷 Лейбл: {u[8] or '—'}"
-    )
-    await message.answer(text, parse_mode="Markdown", reply_markup=main_kb(uid))
-
-# ================= МЕНЮ =================
-@dp.callback_query(lambda c: c.data.startswith("menu_"))
-async def menu(call: types.CallbackQuery):
+# ================= ОБРАБОТКА КНОПОК =================
+@dp.callback_query()
+async def callbacks(call: types.CallbackQuery):
     if not check_owner(call):
         await call.answer("⛔ Это меню не для тебя", show_alert=True)
         return
 
-    action, uid = call.data.split(":")
-    uid = int(uid)
+    action, owner_id = call.data.split(":")
+    owner_id = int(owner_id)
+    user = get_user(owner_id, call.from_user)
 
-    if action == "menu_main":
-        await call.message.edit_text("🎧 Панель", reply_markup=main_kb(uid))
-
-    elif action == "menu_shop":
-        await call.message.edit_text("🛒 *Магазин*", parse_mode="Markdown", reply_markup=shop_kb(uid))
-
-    await call.answer()
-
-# ================= МАГАЗИН =================
-@dp.callback_query(lambda c: c.data.startswith("shop_"))
-async def shop(call: types.CallbackQuery):
-    if not check_owner(call):
-        await call.answer("⛔ Это меню не для тебя", show_alert=True)
-        return
-
-    action, uid = call.data.split(":")
-    uid = int(uid)
-    key = action.replace("shop_", "")
-
-    if key not in SHOP:
-        await call.answer("❌ Товар не найден", show_alert=True)
-        return
-
-    u = get_user(uid, call.from_user)
-    item = SHOP[key]
-    price = item["price"]
-
-    # 💰 Проверка баланса
-    if u[2] < price:
+    if action == "profile":
         await call.message.edit_text(
-            f"❌ Недостаточно средств\n\n"
-            f"💰 Баланс: {u[2]} FL$\n"
-            f"💵 Цена: {price} FL$",
-            reply_markup=shop_kb(uid)
+            f"🎤 *Профиль*\n\n"
+            f"👤 {user[1]}\n"
+            f"💰 Баланс: {user[2]} FL$\n"
+            f"⭐ Популярность: {user[3]}\n"
+            f"⚡ Энергия: {user[5]}/{energy_max(user)}\n"
+            f"🎭 Роль: {user[7]}\n"
+            f"🏷 Лейбл: {user[8] or '—'}",
+            parse_mode="Markdown",
+            reply_markup=back_kb(owner_id)
         )
-        await call.answer()
-        return
 
-    # 💸 Списание
-    cursor.execute("UPDATE users SET balance = balance - ? WHERE user_id = ?", (price, uid))
+    elif action == "shop":
+        await call.message.edit_text("🛒 *Магазин*", parse_mode="Markdown", reply_markup=shop_kb(owner_id))
 
-    # 🎁 Выдача
-    if "energy" in item:
-        cursor.execute("UPDATE users SET energy = energy + ? WHERE user_id = ?", (item["energy"], uid))
-    if "fame" in item:
-        cursor.execute("UPDATE users SET fame = fame + ? WHERE user_id = ?", (item["fame"], uid))
-    if "role" in item:
-        cursor.execute("UPDATE users SET role = ? WHERE user_id = ?", (item["role"], uid))
+    elif action == "menu":
+        await call.message.edit_text("🎧 Панель", reply_markup=main_kb(owner_id))
 
-    save()
-
-    u = get_user(uid, call.from_user)
-    await call.message.edit_text(
-        f"✅ Куплено: {item['name']}\n\n"
-        f"💰 Баланс: {u[2]} FL$\n"
-        f"⭐ Популярность: {u[3]}\n"
-        f"⚡ Энергия: {u[5]}/{energy_max(u)}",
-        reply_markup=shop_kb(uid)
-    )
     await call.answer()
 
 # ================= ЗАПУСК ==================
