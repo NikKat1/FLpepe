@@ -14,7 +14,8 @@ from aiogram.fsm.state import StatesGroup, State
 
 # ================== НАСТРОЙКИ ==================
 TOKEN = os.getenv("BOT_TOKEN")
-ADMIN_ID = 985545005  
+# Список ID администраторов
+ADMIN_IDS = [985545005, 7107724247, 6811659941]  
 TARGET_CHAT_ID = -1001579169101  
 CHATS_PER_PAGE = 5 
 
@@ -72,7 +73,6 @@ def get_user(chat_id: int, user):
     row = cur.fetchone()
     
     if row:
-        # ОБНОВЛЕНИЕ ДАННЫХ (имя и юзернейм), чтобы в топе были актуальные имена
         cur.execute("UPDATE users SET username=?, name=? WHERE chat_id=? AND user_id=?", (uname, fname, chat_id, uid))
         con.commit()
         return dict(row)
@@ -111,22 +111,19 @@ def guard(call: CallbackQuery):
         except: return True
     return True
 
-# ================== КОМАНДА /JOB (ОБНОВЛЕННАЯ) ==================
+# ================== КОМАНДА /JOB ==================
 @dp.message(Command("job"))
 async def job_command(message: Message):
-    # Ограничение по чатам (личка или целевой чат)
     if message.chat.type != "private" and message.chat.id != TARGET_CHAT_ID: 
         return
         
     u = get_user(message.chat.id, message.from_user)
     now = int(time.time())
     
-    # Проверка кулдауна (30 минут)
     if now - u['last_job'] < 1800:
         remaining = (1800 - (now - u['last_job'])) // 60
         return await message.reply(f"⏳ Ты уже работал! Приходи через {remaining} мин.")
     
-    # Список разнообразных фраз
     phrases = [
         "фа Пепе, эта работа на 30 шнейне 💸",
         "детка ты выглядишь на 5 с плюсом 😍",
@@ -156,26 +153,22 @@ async def job_command(message: Message):
         "С#ська, п#ська, Киска, ж#па, — перечислятор Heronwater"
     ]
     
-    # Генерация случайной популярности от 3 до 7
     random_pop = randint(3, 7)
-    
-    # Сохранение в БД
     update(message.chat.id, message.from_user.id, "last_job", now)
     add(message.chat.id, message.from_user.id, "popularity", random_pop)
     
-    # Получаем обновленные данные пользователя для вывода общего счета
     updated_user = get_user(message.chat.id, message.from_user)
     total_pop = updated_user['popularity']
     
-    # Ответ пользователю
     chosen_phrase = choice(phrases)
     await message.answer(
         f"{chosen_phrase}\n\n"
         f"⭐ Популярность: +{random_pop}\n"
         f"📈 Всего популярности: {total_pop}"
     )
-# ================== АДМИНКА ==================
-@dp.message(Command("admin"), F.from_user.id == ADMIN_ID)
+
+# ================== АДМИНКА (ОБНОВЛЕНА ДЛЯ 2 АДМИНОВ) ==================
+@dp.message(Command("admin"), F.from_user.id.in_(ADMIN_IDS))
 async def admin_menu(message: Message):
     await message.answer("🛠 <b>Админ-панель</b>", reply_markup=InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="📢 Общая рассылка", callback_data="adm_br_all")],
@@ -187,7 +180,7 @@ async def cancel_br(call: CallbackQuery, state: FSMContext):
     await state.clear()
     await call.message.edit_text("❌ Рассылка отменена.", reply_markup=back_kb())
 
-@dp.callback_query(F.data.startswith("adm_list:"), F.from_user.id == ADMIN_ID)
+@dp.callback_query(F.data.startswith("adm_list:"), F.from_user.id.in_(ADMIN_IDS))
 async def adm_list_paged(call: CallbackQuery):
     page = int(call.data.split(":")[1])
     cur.execute("SELECT DISTINCT chat_id FROM users")
@@ -210,23 +203,23 @@ async def adm_list_paged(call: CallbackQuery):
     kb.append([InlineKeyboardButton(text="⬅ Назад", callback_data="back")])
     await call.message.edit_text(text, reply_markup=InlineKeyboardMarkup(inline_keyboard=kb))
 
-@dp.callback_query(F.data == "adm_br_all", F.from_user.id == ADMIN_ID)
-@dp.callback_query(F.data.startswith("target:"), F.from_user.id == ADMIN_ID)
+@dp.callback_query(F.data == "adm_br_all", F.from_user.id.in_(ADMIN_IDS))
+@dp.callback_query(F.data.startswith("target:"), F.from_user.id.in_(ADMIN_IDS))
 async def br_start(call: CallbackQuery, state: FSMContext):
     target = "all" if "all" in call.data else call.data.split(":")[1]
     await state.update_data(target=target)
     await state.set_state(AdminStates.waiting_for_post if target=="all" else AdminStates.waiting_for_single_post)
     await call.message.edit_text("📝 Пришли пост для рассылки:", reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="❌ Отмена", callback_data="cancel_broadcast")]]))
 
-@dp.message(StateFilter(AdminStates.waiting_for_post, AdminStates.waiting_for_single_post), F.from_user.id == ADMIN_ID)
+@dp.message(StateFilter(AdminStates.waiting_for_post, AdminStates.waiting_for_single_post), F.from_user.id.in_(ADMIN_IDS))
 async def br_msg_rec(message: Message, state: FSMContext):
     await state.update_data(msg_id=message.message_id, from_chat=message.chat.id)
     cur_st = await state.get_state()
     await state.set_state(AdminStates.waiting_for_link if cur_st == AdminStates.waiting_for_post else AdminStates.waiting_for_single_link)
     await message.answer("🔗 Введи кнопку: <code>Текст | ссылка</code>\nИли /skip", reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⏭ Пропустить", callback_data="skip_link")]]))
 
-@dp.callback_query(F.data == "skip_link", F.from_user.id == ADMIN_ID)
-@dp.message(StateFilter(AdminStates.waiting_for_link, AdminStates.waiting_for_single_link), F.from_user.id == ADMIN_ID)
+@dp.callback_query(F.data == "skip_link", F.from_user.id.in_(ADMIN_IDS))
+@dp.message(StateFilter(AdminStates.waiting_for_link, AdminStates.waiting_for_single_link), F.from_user.id.in_(ADMIN_IDS))
 async def br_finish(event, state: FSMContext):
     data = await state.get_data()
     await state.clear()
@@ -247,7 +240,7 @@ async def br_finish(event, state: FSMContext):
         except: err += 1
     await m.edit_text(f"✅ Успешно: {ok}, Ошибок: {err}")
 
-# ================== ТРЕК (6 ЭТАПОВ) ==================
+# ================== ТРЕК ==================
 @dp.callback_query(F.data == "track")
 async def track_start(call: CallbackQuery):
     u = get_user(call.message.chat.id, call.from_user)
@@ -268,7 +261,7 @@ async def track_steps(call: CallbackQuery):
         add(u['chat_id'], u['user_id'], "popularity", pop); add(u['chat_id'], u['user_id'], "energy", -1); add(u['chat_id'], u['user_id'], "balance", inc)
         await call.message.edit_text(f"🎵 <b>Трек выпущен!</b>\n\n🎯 RZT: {r}\n⭐ Популярность +{pop}\n💰 +{inc} FL$", reply_markup=back_kb())
 
-# ================== БАТТЛЫ (ИСПРАВЛЕНО) ==================
+# ================== БАТТЛЫ ==================
 @dp.callback_query(F.data == "battle_menu")
 async def btl_menu(call: CallbackQuery):
     await call.message.edit_text("⚔️ <b>Баттл-arena</b>\nНапиши <code>/battle</code> ответом на сообщение.", reply_markup=back_kb())
@@ -307,7 +300,7 @@ async def bt_acc(call: CallbackQuery):
 async def bt_dec(call: CallbackQuery):
     await call.message.edit_text("❌ Баттл отклонен.")
 
-# ================== ТОП (Лейбл в кавычках) ==================
+# ================== ТОП ==================
 @dp.callback_query(F.data == "top")
 async def top_menu(call: CallbackQuery):
     await call.message.edit_text("🏆 <b>Выберите топ:</b>", reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🏠 Чата", callback_data="top_c"), InlineKeyboardButton(text="🌍 Глобал", callback_data="top_g")],[InlineKeyboardButton(text="⬅ Назад", callback_data="back")]]))
@@ -357,7 +350,7 @@ async def start(message: Message):
 @dp.callback_query(F.data == "back")
 async def back_to_menu(call: CallbackQuery, state: FSMContext):
     await state.clear()
-    get_user(call.message.chat.id, call.from_user) # Обновляем имя
+    get_user(call.message.chat.id, call.from_user)
     await call.message.edit_text("🎧 <b>Главное меню</b>", reply_markup=main_kb())
 
 @dp.callback_query(F.data == "profile")
