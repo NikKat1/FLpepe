@@ -73,8 +73,6 @@ def get_user(chat_id: int, user):
     row = cur.fetchone()
     
     if row:
-        cur.execute("UPDATE users SET username=?, name=? WHERE chat_id=? AND user_id=?", (uname, fname, chat_id, uid))
-        con.commit()
         return dict(row)
     
     cur.execute("INSERT OR IGNORE INTO users(chat_id, user_id, username, name) VALUES(?,?,?,?)", 
@@ -91,6 +89,7 @@ def add(chat_id, uid, field, value):
     cur.execute(f"UPDATE users SET {field}={field}+? WHERE chat_id=? AND user_id=?", (value, chat_id, uid))
     con.commit()
 
+# ================== КЛАВИАТУРЫ ==================
 def back_kb():
     return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅ Назад", callback_data="back")]])
 
@@ -117,7 +116,9 @@ async def job_command(message: Message):
     if message.chat.type != "private" and message.chat.id != TARGET_CHAT_ID: 
         return
         
-    u = get_user(message.chat.id, message.from_user)
+    # Использование from_user.id гарантирует начисление человеку, а не группе
+    u_id = message.from_user.id
+    u = get_user(TARGET_CHAT_ID, message.from_user)
     now = int(time.time())
     
     if now - u['last_job'] < 1800:
@@ -132,21 +133,17 @@ async def job_command(message: Message):
         "красавчик 90 🔥",
         "Я ТАКОЕ НЕ СЛУШАЮ НО МНЕ ПОНРАВИЛОСЬ",
         "Пепе тайп бит",
-        "この商品が判明したのは9",
-        "Легендарная х*ня 90",
         "хочу тебя..., я хочу...",
         "Даже на мой хутор, приезжает кокер 🤔",
         "ОТКРЫТАЯ ШЛЯПА, УДАРНИК СДЕЛАЛ ПИНАТЬ",
         "АААААА МАЛЕНЬКИЙ ДИНОЗАВР",
         "ДАННЫЙ ТЕКСТ БЫЛ ЗАЦЕНЗУРЕН РОСКОМНАДЗОРОМ",
         "Ш@вка это ты, а нет wawка",
-        "я чё Влад",
         "хайпонул",
         "кекс, компотики 🥰",
         "кушаю котлетку, меня сильно мажет",
         "+30,000 IQ. Та я шучу да",
         "Я в конфетках я в конфеткааах",
-        "Твой рэп звучит, как будто в нем вообще нет звука: **********",
         "Трек недоступен по требованию Роскомнадзора 🚫",
         "Народный свэг",
         "Заиграл бассок в 9 классе",
@@ -154,11 +151,12 @@ async def job_command(message: Message):
     ]
     
     random_pop = randint(3, 7)
-    update(message.chat.id, message.from_user.id, "last_job", now)
-    add(message.chat.id, message.from_user.id, "popularity", random_pop)
+    cur.execute("UPDATE users SET last_job=?, popularity=popularity+? WHERE chat_id=? AND user_id=?", 
+                (now, random_pop, TARGET_CHAT_ID, u_id))
+    con.commit()
     
-    updated_user = get_user(message.chat.id, message.from_user)
-    total_pop = updated_user['popularity']
+    cur.execute("SELECT popularity FROM users WHERE chat_id=? AND user_id=?", (TARGET_CHAT_ID, u_id))
+    total_pop = cur.fetchone()[0]
     
     await message.answer(
         f"{choice(phrases)}\n\n"
@@ -166,17 +164,26 @@ async def job_command(message: Message):
         f"📈 Всего популярности: {total_pop}"
     )
 
-# ================== АДМИН-УПРАВЛЕНИЕ ПОПУЛЯРНОСТЬЮ ==================
+# ================== АДМИН-КОМАНДЫ (SETNAME, GIVEPOP) ==================
+
+@dp.message(Command("setname"), F.from_user.id.in_(ADMIN_IDS))
+async def cmd_setname(message: Message):
+    args = message.text.split(maxsplit=2)
+    if len(args) < 3:
+        return await message.reply("❓ Использование: <code>/setname ID Имя</code>")
+    try:
+        t_id, new_name = int(args[1]), args[2]
+        cur.execute("UPDATE users SET name=? WHERE user_id=?", (new_name, t_id))
+        con.commit()
+        await message.answer(f"✅ Для ID <code>{t_id}</code> установлено имя: <b>{new_name}</b>")
+    except ValueError:
+        await message.reply("❌ Некорректный ID")
 
 async def admin_modify_pop(message: Message, is_add: bool):
-    if message.from_user.id not in ADMIN_IDS:
-        return
-
+    if message.from_user.id not in ADMIN_IDS: return
     args = message.text.split()
-    # Формат: /givepop [кол-во] [ID юзера] [ID чата]
-    
     if len(args) < 2:
-        return await message.reply("❓ Использование:\n1. Ответ на смс: <code>/givepop 50</code>\n2. По ID: <code>/givepop 50 ID_ЮЗЕРА ID_ГРУППЫ</code>")
+        return await message.reply("❓ Использование: <code>/givepop [число] [ID]</code>")
 
     try:
         amount = int(args[1])
@@ -185,57 +192,38 @@ async def admin_modify_pop(message: Message, is_add: bool):
         return await message.reply("❌ Сумма должна быть числом.")
 
     target_user_id = None
-    target_chat_id = None
-
-    # Определяем ID пользователя
     if message.reply_to_message:
-        target_user_id = message.reply_to_message.from_user.id
+        if message.reply_to_message.sender_chat:
+            target_user_id = int(args[2]) if len(args) >= 3 else message.from_user.id
+        else:
+            target_user_id = message.reply_to_message.from_user.id
     elif len(args) >= 3:
-        try:
-            target_user_id = int(args[2])
-        except ValueError:
-            return await message.reply("❌ Неверный формат ID пользователя.")
-
-    # Определяем ID чата
-    if len(args) >= 4:
-        try:
-            target_chat_id = int(args[3])
-        except ValueError:
-            return await message.reply("❌ Неверный формат ID чата.")
-    else:
-        # Если чат не указан, берем текущий или системный для ЛС
-        target_chat_id = message.chat.id if message.chat.type != "private" else TARGET_CHAT_ID
+        target_user_id = int(args[2])
 
     if not target_user_id:
-        return await message.reply("❌ Не удалось определить пользователя.")
+        return await message.reply("❌ Не удалось определить ID.")
 
-    # Проверка и создание в БД
-    cur.execute("SELECT name FROM users WHERE chat_id=? AND user_id=?", (target_chat_id, target_user_id))
+    cur.execute("SELECT name FROM users WHERE chat_id=? AND user_id=?", (TARGET_CHAT_ID, target_user_id))
     row = cur.fetchone()
-    
     if not row:
-        # Если юзера нет, регистрируем его принудительно
         name_placeholder = f"User_{target_user_id}"
         cur.execute("INSERT INTO users(chat_id, user_id, username, name, popularity) VALUES(?,?,?,?,?)", 
-                    (target_chat_id, target_user_id, str(target_user_id), name_placeholder, amount))
-        con.commit()
+                    (TARGET_CHAT_ID, target_user_id, str(target_user_id), name_placeholder, amount))
         display_name = name_placeholder
     else:
-        add(target_chat_id, target_user_id, "popularity", amount)
+        add(TARGET_CHAT_ID, target_user_id, "popularity", amount)
         display_name = row['name']
-
+    con.commit()
     res_action = "выдано" if is_add else "удалено"
-    await message.answer(f"✅ В чате <code>{target_chat_id}</code>:\nПользователю <b>{display_name}</b> {res_action} {abs(amount)}⭐.")
+    await message.answer(f"✅ Пользователю <b>{display_name}</b> {res_action} {abs(amount)}⭐.")
 
 @dp.message(Command("givepop"))
-async def cmd_givepop(message: Message):
-    await admin_modify_pop(message, True)
+async def cmd_givepop(message: Message): await admin_modify_pop(message, True)
 
 @dp.message(Command("deletepop"))
-async def cmd_deletepop(message: Message):
-    await admin_modify_pop(message, False)
+async def cmd_deletepop(message: Message): await admin_modify_pop(message, False)
 
-# ================== ОСТАЛЬНАЯ АДМИНКА ==================
+# ================== РАССЫЛКА И СПИСКИ ==================
 @dp.message(Command("admin"), F.from_user.id.in_(ADMIN_IDS))
 async def admin_menu(message: Message):
     await message.answer("🛠 <b>Админ-панель</b>", reply_markup=InlineKeyboardMarkup(inline_keyboard=[
@@ -308,7 +296,7 @@ async def br_finish(event, state: FSMContext):
         except: err += 1
     await m.edit_text(f"✅ Успешно: {ok}, Ошибок: {err}")
 
-# ================== ИГРОВЫЕ ФУНКЦИИ (БЕЗ ИЗМЕНЕНИЙ) ==================
+# ================== ТРЕКИ ==================
 @dp.callback_query(F.data == "track")
 async def track_start(call: CallbackQuery):
     u = get_user(call.message.chat.id, call.from_user)
@@ -329,6 +317,7 @@ async def track_steps(call: CallbackQuery):
         add(u['chat_id'], u['user_id'], "popularity", pop); add(u['chat_id'], u['user_id'], "energy", -1); add(u['chat_id'], u['user_id'], "balance", inc)
         await call.message.edit_text(f"🎵 <b>Трек выпущен!</b>\n\n🎯 RZT: {r}\n⭐ Популярность +{pop}\n💰 +{inc} FL$", reply_markup=back_kb())
 
+# ================== БАТТЛЫ ==================
 @dp.callback_query(F.data == "battle_menu")
 async def btl_menu(call: CallbackQuery):
     await call.message.edit_text("⚔️ <b>Баттл-arena</b>\nНапиши <code>/battle</code> ответом на сообщение.", reply_markup=back_kb())
@@ -367,6 +356,7 @@ async def bt_acc(call: CallbackQuery):
 async def bt_dec(call: CallbackQuery):
     await call.message.edit_text("❌ Баттл отклонен.")
 
+# ================== ТОПЫ ==================
 @dp.callback_query(F.data == "top")
 async def top_menu(call: CallbackQuery):
     await call.message.edit_text("🏆 <b>Выберите топ:</b>", reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🏠 Чата", callback_data="top_c"), InlineKeyboardButton(text="🌍 Глобал", callback_data="top_g")],[InlineKeyboardButton(text="⬅ Назад", callback_data="back")]]))
@@ -381,6 +371,7 @@ async def show_top(call: CallbackQuery):
         text += f"{i}. {r['name']}{lbl} — ⭐ {r['popularity']}\n"
     await call.message.edit_text(text, reply_markup=back_kb())
 
+# ================== ЭНЕРГИЯ И МАГАЗИН ==================
 @dp.callback_query(F.data == "energy_info")
 async def e_info(call: CallbackQuery):
     u = get_user(call.message.chat.id, call.from_user)
@@ -406,6 +397,7 @@ async def buy_cmd(call: CallbackQuery):
     await call.answer("✅ Успешно куплено!")
     await shop_menu(call)
 
+# ================== ОСНОВНЫЕ КОМАНДЫ ==================
 @dp.message(Command("start"))
 async def start(message: Message):
     get_user(message.chat.id, message.from_user)
@@ -435,7 +427,7 @@ async def ed_l(call: CallbackQuery, state: FSMContext):
 
 @dp.message(UserStates.waiting_for_label_name)
 async def proc_lbl(message: Message, state: FSMContext):
-    update(message.chat.id, message.from_user.id, "label", message.text[:30])
+    update(TARGET_CHAT_ID, message.from_user.id, "label", message.text[:30])
     await state.clear()
     await message.answer(f"✅ Теперь твой лейбл: <b>«{message.text[:30]}»</b>", reply_markup=main_kb())
 
@@ -452,5 +444,8 @@ async def bonus_cmd(call: CallbackQuery):
     add(call.message.chat.id, call.from_user.id, "balance", 150)
     await call.answer("💰 Бонус +150 FL$")
 
-async def main(): await dp.start_polling(bot)
-if __name__ == "__main__": asyncio.run(main())
+async def main():
+    await dp.start_polling(bot)
+
+if __name__ == "__main__":
+    asyncio.run(main())
