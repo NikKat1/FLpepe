@@ -14,22 +14,25 @@ from aiogram.fsm.state import StatesGroup, State
 
 # ================== НАСТРОЙКИ ==================
 TOKEN = os.getenv("BOT_TOKEN")
-ADMIN_IDS = [985545005, 7107724247]  # Два админа
+ADMIN_IDS = [985545005, 7107724247]  
 TARGET_CHAT_ID = -1001579169101
 CHATS_PER_PAGE = 5
 
 if not TOKEN:
     raise RuntimeError("BOT_TOKEN не задан")
 
-# Путь к базе данных в корневой папке
-DB_NAME = "flpepe.db"
+# ХИТРАЯ НАСТРОЙКА ПУТИ К БАЗЕ:
+# Мы кладем базу на уровень выше папки бота. 
+# Это гарантирует, что GitHub ее не удалит при обновлении.
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+# Поднимаемся на одну папку вверх
+PARENT_DIR = os.path.dirname(BASE_DIR)
+DB_NAME = os.path.join(PARENT_DIR, "flpepe.db")
 
 # ================== СОСТОЯНИЯ ==================
 class AdminStates(StatesGroup):
     waiting_for_post = State()
     waiting_for_link = State()
-    waiting_for_single_post = State()
-    waiting_for_single_link = State()
 
 class UserStates(StatesGroup):
     waiting_for_label_name = State()
@@ -39,13 +42,8 @@ bot = Bot(token=TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
 dp = Dispatcher()
 
 # ================== БАЗА ДАННЫХ ==================
-def get_db_connection():
-    # Проверка существования файла перед подключением
-    conn = sqlite3.connect(DB_NAME, check_same_thread=False)
-    conn.row_factory = sqlite3.Row
-    return conn
-
-con = get_db_connection()
+con = sqlite3.connect(DB_NAME, check_same_thread=False)
+con.row_factory = sqlite3.Row
 cur = con.cursor()
 
 def init_db():
@@ -112,7 +110,29 @@ def guard(call: CallbackQuery):
         except: return True
     return True
 
-# ================== ОБРАБОТЧИКИ ==================
+# ================== КОМАНДЫ АДМИНА ==================
+
+@dp.message(Command("givepop"), F.from_user.id.in_(ADMIN_IDS))
+async def give_pop_cmd(message: Message):
+    args = message.text.split()
+    
+    # 1. Если ответом на сообщение
+    if message.reply_to_message:
+        if len(args) < 2: return await message.reply("Использование: /givepop [число]")
+        amount = int(args[1])
+        target_id = message.reply_to_message.from_user.id
+        add(message.chat.id, target_id, "popularity", amount)
+        await message.answer(f"✅ Выдано ⭐ {amount} популярности!")
+        
+    # 2. В ЛС: /givepop [USER_ID] [CHAT_ID] [AMOUNT]
+    elif len(args) == 4:
+        try:
+            u_id, c_id, amt = int(args[1]), int(args[2]), int(args[3])
+            add(c_id, u_id, "popularity", amt)
+            await message.answer(f"✅ Успешно выдано {amt} для ID {u_id} в чате {c_id}")
+        except: await message.reply("Ошибка в ID или числах")
+
+# ================== РАБОТА /JOB ==================
 
 @dp.message(Command("job"))
 async def job_command(message: Message):
@@ -120,32 +140,51 @@ async def job_command(message: Message):
     u = get_user(message.chat.id, message.from_user)
     now = int(time.time())
     if now - u['last_job'] < 1800:
-        return await message.reply(f"⏳ Жди {(1800 - (now - u['last_job'])) // 60} мин.")
+        rem = (1800 - (now - u['last_job'])) // 60
+        return await message.reply(f"⏳ Ты уже работал! Приходи через {rem} мин.")
     
     phrases = [
-        "фа Пепе, эта работа на 30 шнейне 💸", "детка ты выглядишь на 5 с плюсом 😍",
-        "опа, у меня тоже есть птички 🐦", "возьми телефон детка", "красавчик 90 🔥",
-        "Я ТАКОЕ НЕ СЛУШАЮ", "Пепе тайп бит", "Легендарная х*ня 90", "хочу тебя..., я хочу...",
-        "ОТКРЫТАЯ ШЛЯПА, УДАРНИК СДЕЛАЛ ПИНАТЬ", "Ш@вка это ты, а нет wawка", "кекс, компотики 🥰",
-        "Заиграл бассок в 9 классе", "С#ська, п#ська, Киска, ж#па, — перечислятор Heronwater"
+        "фа Пепе, эта работа на 30 шнейне 💸",
+        "детка ты выглядишь на 5 с плюсом 😍",
+        "опа, у меня тоже есть птички 🐦",
+        "возьми телефон детка, я знаю ты хочешь сделать хит 👀",
+        "красавчик 90 🔥",
+        "Я ТАКОЕ НЕ СЛУШАЮ НО МНЕ ПОНРАВИЛОСЬ",
+        "Пепе тайп бит",
+        "この商品が判明したのは9",
+        "Легендарная х*ня 90",
+        "хочу тебя..., я хочу...",
+        "Даже на мой хутор, приезжает кокер 🤔",
+        "ОТКРЫТАЯ ШЛЯПА, УДАРНИК СДЕЛАЛ ПИНАТЬ",
+        "АААААА МАЛЕНЬКИЙ ДИНОЗАВР",
+        "ДАННЫЙ ТЕКСТ БЫЛ ЗАЦЕНЗУРЕН РОСКОМНАДЗОРОМ",
+        "Ш@вка это ты, а нет wawка",
+        "я чё Влад",
+        "хайпонул",
+        "кекс, компотики 🥰",
+        "кушаю котлетку, меня сильно мажет",
+        "+30,000 IQ. Та я шучу да",
+        "Я в конфетках я в конфеткааах",
+        "Твой рэп звучит, как будто в нем вообще нет звука: **********",
+        "Трек недоступен по требованию Роскомнадзора 🚫",
+        "Народный свэг",
+        "Заиграл бассок в 9 классе",
+        "С#ська, п#ська, Киска, ж#па, — перечислятор Heronwater"
     ]
     
-    pop = randint(3, 7)
+    gain = randint(3, 7)
+    add(message.chat.id, message.from_user.id, "popularity", gain)
     update(message.chat.id, message.from_user.id, "last_job", now)
-    add(message.chat.id, message.from_user.id, "popularity", pop)
-    await message.answer(f"{choice(phrases)}\n\n⭐ Популярность: +{pop}")
+    
+    new_u = get_user(message.chat.id, message.from_user)
+    
+    await message.answer(
+        f"{choice(phrases)}\n\n"
+        f"⭐ Популярность: +{gain}\n"
+        f"📊 Всего популярности: {new_u['popularity']}"
+    )
 
-@dp.message(Command("givepop"), F.from_user.id.in_(ADMIN_IDS))
-async def give_pop_cmd(message: Message):
-    args = message.text.split()
-    if message.reply_to_message:
-        amount = int(args[1]) if len(args) > 1 else 0
-        add(message.chat.id, message.reply_to_message.from_user.id, "popularity", amount)
-        await message.answer(f"✅ Выдано ⭐ {amount} популярности!")
-    elif len(args) == 3:
-        target_id, amount = int(args[1]), int(args[2])
-        add(message.chat.id, target_id, "popularity", amount)
-        await message.answer(f"✅ Пользователю {target_id} выдано ⭐ {amount}!")
+# ================== КНОПКИ МЕНЮ ==================
 
 @dp.callback_query(F.data == "profile")
 async def profile_btn(call: CallbackQuery):
@@ -164,92 +203,54 @@ async def shop_btn(call: CallbackQuery):
     ])
     await call.message.edit_text("🛒 <b>Магазин</b>", reply_markup=kb)
 
+@dp.callback_query(F.data.startswith("buy:"))
+async def buy_logic(call: CallbackQuery):
+    if not guard(call): return
+    u = get_user(call.message.chat.id, call.from_user)
+    action = call.data.split(":")[1].split("|")[0]
+    
+    if action == "e":
+        if u['balance'] < 200: return await call.answer("Недостаточно FL$", show_alert=True)
+        add(call.message.chat.id, call.from_user.id, "balance", -200)
+        add(call.message.chat.id, call.from_user.id, "energy", 10)
+        await call.answer("Куплено +10 энергии")
+    elif action == "l":
+        if u['balance'] < 600: return await call.answer("Недостаточно FL$", show_alert=True)
+        add(call.message.chat.id, call.from_user.id, "balance", -600)
+        update(call.message.chat.id, call.from_user.id, "energy_limit", 50)
+        await call.answer("Лимит увеличен до 50")
+    await profile_btn(call)
+
 @dp.callback_query(F.data == "income")
 async def income_btn(call: CallbackQuery):
     u = get_user(call.message.chat.id, call.from_user)
-    if u["last_income"] == str(date.today()): 
-        return await call.answer("Доход уже получен сегодня!", show_alert=True)
+    if u["last_income"] == str(date.today()): return await call.answer("Уже получал!", show_alert=True)
     inc = max(200, u["popularity"] * 150)
     add(u["chat_id"], u["user_id"], "balance", inc)
     update(u["chat_id"], u["user_id"], "last_income", str(date.today()))
-    await call.message.edit_text(f"💰 Твой ежедневный доход: +{inc} FL$", reply_markup=back_kb())
-
-@dp.callback_query(F.data == "bonus")
-async def bonus_btn(call: CallbackQuery):
-    add(call.message.chat.id, call.from_user.id, "balance", 150)
-    await call.answer("💰 +150 FL$ на баланс!")
-
-@dp.callback_query(F.data == "energy_info")
-async def energy_btn(call: CallbackQuery):
-    u = get_user(call.message.chat.id, call.from_user)
-    await call.message.edit_text(f"⚡ Твоя энергия: {u['energy']}/{u['energy_limit']}", reply_markup=back_kb())
-
-@dp.callback_query(F.data == "label")
-async def label_btn(call: CallbackQuery):
-    u = get_user(call.message.chat.id, call.from_user)
-    kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="✍️ Изменить название", callback_data=f"ed_l|{call.from_user.id}")],
-        [InlineKeyboardButton(text="⬅ Назад", callback_data="back")]
-    ])
-    await call.message.edit_text(f"🏷️ Твой лейбл: «{u['label'] or 'нет'}»", reply_markup=kb)
-
-@dp.callback_query(F.data.startswith("ed_l"))
-async def edit_label_start(call: CallbackQuery, state: FSMContext):
-    if not guard(call): return
-    await state.set_state(UserStates.waiting_for_label_name)
-    await call.message.edit_text("✍️ Введи название лейбла (до 30 символов):")
-
-@dp.message(UserStates.waiting_for_label_name)
-async def process_label_name(message: Message, state: FSMContext):
-    update(message.chat.id, message.from_user.id, "label", message.text[:30])
-    await state.clear()
-    await message.answer(f"✅ Лейбл изменен на: «{message.text[:30]}»", reply_markup=main_kb())
+    await call.message.edit_text(f"💰 Доход: +{inc} FL$", reply_markup=back_kb())
 
 @dp.callback_query(F.data == "top")
 async def top_btn(call: CallbackQuery):
     kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="🏠 Топ чата", callback_data="top_c"), InlineKeyboardButton(text="🌍 Глобальный", callback_data="top_g")],
+        [InlineKeyboardButton(text="🏠 Чата", callback_data="top_c"), InlineKeyboardButton(text="🌍 Глобал", callback_data="top_g")],
         [InlineKeyboardButton(text="⬅ Назад", callback_data="back")]
     ])
-    await call.message.edit_text("🏆 Какой рейтинг хочешь посмотреть?", reply_markup=kb)
+    await call.message.edit_text("🏆 Выбери топ:", reply_markup=kb)
 
 @dp.callback_query(F.data.startswith("top_"))
 async def show_top(call: CallbackQuery):
-    is_chat = "c" in call.data
-    query = "SELECT name, popularity FROM users WHERE chat_id=? ORDER BY popularity DESC LIMIT 10" if is_chat else "SELECT name, popularity FROM users ORDER BY popularity DESC LIMIT 10"
-    params = (call.message.chat.id,) if is_chat else ()
-    cur.execute(query, params)
+    is_c = "c" in call.data
+    cur.execute(f"SELECT name, popularity FROM users {'WHERE chat_id=?' if is_c else ''} ORDER BY popularity DESC LIMIT 10", (call.message.chat.id,) if is_c else ())
     res = cur.fetchall()
-    text = f"🏆 <b>{'Топ чата' if is_chat else 'Глобальный топ'}</b>\n\n"
-    for i, r in enumerate(res, 1):
-        text += f"{i}. {r['name']} — ⭐ {r['popularity']}\n"
+    text = f"🏆 <b>{'Топ чата' if is_c else 'Глобал'}</b>\n\n"
+    for i, r in enumerate(res, 1): text += f"{i}. {r['name']} — ⭐ {r['popularity']}\n"
     await call.message.edit_text(text, reply_markup=back_kb())
-
-@dp.callback_query(F.data == "track")
-async def track_btn(call: CallbackQuery):
-    u = get_user(call.message.chat.id, call.from_user)
-    if u["energy"] <= 0: return await call.answer("⚡ Нет энергии!", show_alert=True)
-    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🥁 Сделать бит", callback_data=f"tr:arr|{u['user_id']}")],[InlineKeyboardButton(text="⬅ Назад", callback_data="back")]])
-    await call.message.edit_text("🎵 Начинаем работу над треком. Этап 1: Бит.", reply_markup=kb)
-
-@dp.callback_query(F.data.startswith("tr:"))
-async def track_logic(call: CallbackQuery):
-    if not guard(call): return
-    step = call.data.split(":")[1].split("|")[0]
-    steps = {"arr": ("🎤 Запись", "voc"), "voc": ("🎚️ Сведение", "mix"), "mix": ("🎨 Обложка", "cov"), "cov": ("🚀 Релиз", "rel")}
-    if step in steps:
-        name, nxt = steps[step]
-        await call.message.edit_text(f"🎵 Идет процесс: {name}...", reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="Продолжить ➡️", callback_data=f"tr:{nxt}|{call.from_user.id}")]]))
-    else:
-        u = get_user(call.message.chat.id, call.from_user)
-        r = choice([30, 60, 90]); pop = r // 30; inc = r * 15
-        add(u['chat_id'], u['user_id'], "popularity", pop); add(u['chat_id'], u['user_id'], "energy", -1); add(u['chat_id'], u['user_id'], "balance", inc)
-        await call.message.edit_text(f"🎉 <b>Трек выпущен!</b>\n\n🎯 Оценка RZT: {r}\n⭐ Популярность: +{pop}\n💰 Доход: +{inc} FL$", reply_markup=back_kb())
 
 @dp.message(Command("start"))
 async def start_cmd(message: Message):
     get_user(message.chat.id, message.from_user)
-    await message.answer("🎧 <b>FL ПЕПЕ</b> — твой путь к музыкальному олимпу!", reply_markup=main_kb())
+    await message.answer("🎧 <b>FL ПЕПЕ</b> запущен!", reply_markup=main_kb())
 
 @dp.callback_query(F.data == "back")
 async def back_to_menu(call: CallbackQuery, state: FSMContext):
