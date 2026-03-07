@@ -125,10 +125,32 @@ async def job_command(message: Message):
         return await message.reply(f"⏳ Ты уже работал! Приходи через {remaining} мин.")
     
     phrases = [
-        "фа Пепе, эта работа на 30 шнейне 💸", "детка ты выглядишь на 5 с плюсом 😍",
-        "опа, у меня тоже есть птички 🐦", "возьми телефон детка, я знаю ты хочешь сделать хит 👀",
-        "красавчик 90 🔥", "Я ТАКОЕ НЕ СЛУШАЮ НО МНЕ ПОНРАВИЛОСЬ", "Пепе тайп бит",
-        "Легендарная х*ня 90", "хочу тебя..., я хочу...", "я чё Влад", "хайпонул"
+        "фа Пепе, эта работа на 30 шнейне 💸",
+        "детка ты выглядишь на 5 с плюсом 😍",
+        "опа, у меня тоже есть птички 🐦",
+        "возьми телефон детка, я знаю ты хочешь сделать хит 👀",
+        "красавчик 90 🔥",
+        "Я ТАКОЕ НЕ СЛУШАЮ НО МНЕ ПОНРАВИЛОСЬ",
+        "Пепе тайп бит",
+        "この商品が判明したのは9",
+        "Легендарная х*ня 90",
+        "хочу тебя..., я хочу...",
+        "Даже на мой хутор, приезжает кокер 🤔",
+        "ОТКРЫТАЯ ШЛЯПА, УДАРНИК СДЕЛАЛ ПИНАТЬ",
+        "АААААА МАЛЕНЬКИЙ ДИНОЗАВР",
+        "ДАННЫЙ ТЕКСТ БЫЛ ЗАЦЕНЗУРЕН РОСКОМНАДЗОРОМ",
+        "Ш@вка это ты, а нет wawка",
+        "я чё Влад",
+        "хайпонул",
+        "кекс, компотики 🥰",
+        "кушаю котлетку, меня сильно мажет",
+        "+30,000 IQ. Та я шучу да",
+        "Я в конфетках я в конфеткааах",
+        "Твой рэп звучит, как будто в нем вообще нет звука: **********",
+        "Трек недоступен по требованию Роскомнадзора 🚫",
+        "Народный свэг",
+        "Заиграл бассок в 9 классе",
+        "С#ська, п#ська, Киска, ж#па, — перечислятор Heronwater"
     ]
     
     random_pop = randint(3, 7)
@@ -144,57 +166,76 @@ async def job_command(message: Message):
         f"📈 Всего популярности: {total_pop}"
     )
 
-# ================== АДМИН-КОМАНДЫ (GIVE/DELETE POP) ==================
+# ================== АДМИН-УПРАВЛЕНИЕ ПОПУЛЯРНОСТЬЮ ==================
 
-async def process_pop_change(message: Message, is_add: bool):
+async def admin_modify_pop(message: Message, is_add: bool):
     if message.from_user.id not in ADMIN_IDS:
         return
 
     args = message.text.split()
+    # Формат: /givepop [кол-во] [ID юзера] [ID чата]
+    
     if len(args) < 2:
-        return await message.reply("Использование: <code>/givepop 50</code> (ответом) или <code>/givepop 50 ID</code>")
+        return await message.reply("❓ Использование:\n1. Ответ на смс: <code>/givepop 50</code>\n2. По ID: <code>/givepop 50 ID_ЮЗЕРА ID_ГРУППЫ</code>")
 
     try:
         amount = int(args[1])
         if not is_add: amount = -amount
     except ValueError:
-        return await message.reply("Сумма должна быть числом.")
+        return await message.reply("❌ Сумма должна быть числом.")
 
     target_user_id = None
-    # 1. Если ответ на сообщение
+    target_chat_id = None
+
+    # Определяем ID пользователя
     if message.reply_to_message:
         target_user_id = message.reply_to_message.from_user.id
-    # 2. Если ID указан аргументом
     elif len(args) >= 3:
         try:
             target_user_id = int(args[2])
         except ValueError:
-            return await message.reply("Неверный формат ID.")
+            return await message.reply("❌ Неверный формат ID пользователя.")
+
+    # Определяем ID чата
+    if len(args) >= 4:
+        try:
+            target_chat_id = int(args[3])
+        except ValueError:
+            return await message.reply("❌ Неверный формат ID чата.")
+    else:
+        # Если чат не указан, берем текущий или системный для ЛС
+        target_chat_id = message.chat.id if message.chat.type != "private" else TARGET_CHAT_ID
 
     if not target_user_id:
-        return await message.reply("Ответьте на сообщение или введите ID пользователя.")
+        return await message.reply("❌ Не удалось определить пользователя.")
 
-    # Если в ЛС — меняем в TARGET_CHAT_ID, если в чате — в текущем
-    work_chat_id = message.chat.id if message.chat.type != "private" else TARGET_CHAT_ID
-
-    cur.execute("SELECT name FROM users WHERE chat_id=? AND user_id=?", (work_chat_id, target_user_id))
+    # Проверка и создание в БД
+    cur.execute("SELECT name FROM users WHERE chat_id=? AND user_id=?", (target_chat_id, target_user_id))
     row = cur.fetchone()
+    
     if not row:
-        return await message.reply("Пользователь не найден в базе этого чата.")
+        # Если юзера нет, регистрируем его принудительно
+        name_placeholder = f"User_{target_user_id}"
+        cur.execute("INSERT INTO users(chat_id, user_id, username, name, popularity) VALUES(?,?,?,?,?)", 
+                    (target_chat_id, target_user_id, str(target_user_id), name_placeholder, amount))
+        con.commit()
+        display_name = name_placeholder
+    else:
+        add(target_chat_id, target_user_id, "popularity", amount)
+        display_name = row['name']
 
-    add(work_chat_id, target_user_id, "popularity", amount)
-    action = "выдано" if is_add else "удалено"
-    await message.answer(f"✅ Пользователю <b>{row['name']}</b> {action} {abs(amount)}⭐ популярности.")
+    res_action = "выдано" if is_add else "удалено"
+    await message.answer(f"✅ В чате <code>{target_chat_id}</code>:\nПользователю <b>{display_name}</b> {res_action} {abs(amount)}⭐.")
 
 @dp.message(Command("givepop"))
-async def give_pop_handler(message: Message):
-    await process_pop_change(message, True)
+async def cmd_givepop(message: Message):
+    await admin_modify_pop(message, True)
 
 @dp.message(Command("deletepop"))
-async def delete_pop_handler(message: Message):
-    await process_pop_change(message, False)
+async def cmd_deletepop(message: Message):
+    await admin_modify_pop(message, False)
 
-# ================== АДМИНКА (МЕНЮ) ==================
+# ================== ОСТАЛЬНАЯ АДМИНКА ==================
 @dp.message(Command("admin"), F.from_user.id.in_(ADMIN_IDS))
 async def admin_menu(message: Message):
     await message.answer("🛠 <b>Админ-панель</b>", reply_markup=InlineKeyboardMarkup(inline_keyboard=[
@@ -267,7 +308,7 @@ async def br_finish(event, state: FSMContext):
         except: err += 1
     await m.edit_text(f"✅ Успешно: {ok}, Ошибок: {err}")
 
-# ================== ТРЕК ==================
+# ================== ИГРОВЫЕ ФУНКЦИИ (БЕЗ ИЗМЕНЕНИЙ) ==================
 @dp.callback_query(F.data == "track")
 async def track_start(call: CallbackQuery):
     u = get_user(call.message.chat.id, call.from_user)
@@ -288,7 +329,6 @@ async def track_steps(call: CallbackQuery):
         add(u['chat_id'], u['user_id'], "popularity", pop); add(u['chat_id'], u['user_id'], "energy", -1); add(u['chat_id'], u['user_id'], "balance", inc)
         await call.message.edit_text(f"🎵 <b>Трек выпущен!</b>\n\n🎯 RZT: {r}\n⭐ Популярность +{pop}\n💰 +{inc} FL$", reply_markup=back_kb())
 
-# ================== БАТТЛЫ ==================
 @dp.callback_query(F.data == "battle_menu")
 async def btl_menu(call: CallbackQuery):
     await call.message.edit_text("⚔️ <b>Баттл-arena</b>\nНапиши <code>/battle</code> ответом на сообщение.", reply_markup=back_kb())
@@ -327,7 +367,6 @@ async def bt_acc(call: CallbackQuery):
 async def bt_dec(call: CallbackQuery):
     await call.message.edit_text("❌ Баттл отклонен.")
 
-# ================== ТОП ==================
 @dp.callback_query(F.data == "top")
 async def top_menu(call: CallbackQuery):
     await call.message.edit_text("🏆 <b>Выберите топ:</b>", reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🏠 Чата", callback_data="top_c"), InlineKeyboardButton(text="🌍 Глобал", callback_data="top_g")],[InlineKeyboardButton(text="⬅ Назад", callback_data="back")]]))
@@ -342,7 +381,6 @@ async def show_top(call: CallbackQuery):
         text += f"{i}. {r['name']}{lbl} — ⭐ {r['popularity']}\n"
     await call.message.edit_text(text, reply_markup=back_kb())
 
-# ================== ЭНЕРГИЯ И МАГАЗИН ==================
 @dp.callback_query(F.data == "energy_info")
 async def e_info(call: CallbackQuery):
     u = get_user(call.message.chat.id, call.from_user)
@@ -368,7 +406,6 @@ async def buy_cmd(call: CallbackQuery):
     await call.answer("✅ Успешно куплено!")
     await shop_menu(call)
 
-# ================== ПРОЧЕЕ ==================
 @dp.message(Command("start"))
 async def start(message: Message):
     get_user(message.chat.id, message.from_user)
