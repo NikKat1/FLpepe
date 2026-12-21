@@ -66,7 +66,7 @@ def init_db():
     have = {r[1] for r in cur.execute("PRAGMA table_info(users)")}
     new = {"click_lvl": "INTEGER DEFAULT 1", "gear_lvl": "INTEGER DEFAULT 0", "last_bonus": "INTEGER DEFAULT 0",
            "last_tap": "REAL DEFAULT 0", "energy_ts": "INTEGER DEFAULT 0",
-           "taps": "INTEGER DEFAULT 0", "pop_day": "TEXT DEFAULT ''", "pop_today": "INTEGER DEFAULT 0"}
+           "taps": "INTEGER DEFAULT 0", "pop_day": "TEXT DEFAULT ''", "pop_today": "INTEGER DEFAULT 0", "dup_pop": "INTEGER DEFAULT 0"}
     if set(new) - have:
         if not os.path.exists(DB_NAME + ".bak"):
             bak = sqlite3.connect(DB_NAME + ".bak"); con.backup(bak); bak.close()
@@ -184,6 +184,31 @@ def do_bonus(u) -> str:
     update(u['chat_id'], u['user_id'], "last_bonus", int(time.time()))
     return "💰 Бонус +150 FL$"
 
+# общая популярность = все чаты; dup_pop убирает копии очков из миниаппа
+GLOBAL_TOP = ("SELECT name, MAX(label) AS label, SUM(popularity-dup_pop) AS popularity FROM users "
+              "GROUP BY user_id ORDER BY popularity DESC LIMIT 10")
+
+def home_chat(uid, chat_id=0):
+    if chat_id < 0: return chat_id
+    row = cur.execute("SELECT chat_id FROM users WHERE user_id=? AND chat_id<0 ORDER BY popularity DESC LIMIT 1", (uid,)).fetchone()
+    return row[0] if row else TARGET_CHAT_ID
+
+async def app_kb(chat, ctx=None):
+    if not WEBAPP_URL: return None
+    if chat.type == "private":
+        url = f"{WEBAPP_URL}?chat={ctx}" if ctx else WEBAPP_URL
+        btn = InlineKeyboardButton(text="🎛 Открыть FL ПЕПЕ", web_app=WebAppInfo(url=url))
+    else:  # в группах web_app-кнопки запрещены, только ссылка
+        me = await bot.me()
+        q = f"startapp={chat.id}" if getattr(me, "has_main_web_app", False) else f"start=app_{chat.id}"
+        btn = InlineKeyboardButton(text="🎛 Открыть FL ПЕПЕ", url=f"https://t.me/{me.username}?{q}")
+    return InlineKeyboardMarkup(inline_keyboard=[[btn]])
+
+@dp.message(Command("dick", ignore_case=True))
+async def dick_button(message: Message):
+    if message.chat.type != "private": get_user(message.chat.id, message.from_user)
+    await message.answer("🐸 Студия в миниаппе", reply_markup=await app_kb(message.chat))
+
 # ================== КОМАНДА /JOB ==================
 @dp.message(Command("job"))
 async def job_command(message: Message):
@@ -193,7 +218,7 @@ async def job_command(message: Message):
     # Использование from_user.id гарантирует начисление человеку, а не группе
     u_id = message.from_user.id
     u = get_user(TARGET_CHAT_ID, message.from_user)
-    await message.answer(do_job(u))
+    await message.answer(do_job(u), reply_markup=await app_kb(message.chat))
 
 # ================== АДМИН-КОМАНДЫ (SETNAME, GIVEPOP) ==================
 
@@ -395,7 +420,11 @@ async def top_menu(call: CallbackQuery):
 @dp.callback_query(F.data.startswith("top_"))
 async def show_top(call: CallbackQuery):
     is_c = "c" in call.data
-    cur.execute(f"SELECT name, popularity, label FROM users {'WHERE chat_id=?' if is_c else ''} ORDER BY popularity DESC LIMIT 10", (call.message.chat.id,) if is_c else ())
+    if is_c:
+        cur.execute("SELECT name, popularity, label FROM users WHERE chat_id=? ORDER BY popularity DESC LIMIT 10",
+                    (home_chat(call.from_user.id, call.message.chat.id),))
+    else:
+        cur.execute(GLOBAL_TOP)
     text = f"🏆 <b>{'Топ чата' if is_c else 'Глобальный топ'}</b>\n\n"
     for i, r in enumerate(cur.fetchall(), 1):
         lbl = f" «{r['label']}»" if r['label'] else ""
@@ -412,7 +441,8 @@ async def e_info(call: CallbackQuery):
 async def shop_menu(call: CallbackQuery):
     u_id = call.from_user.id
     kb = [[InlineKeyboardButton(text="⚡ +10 Энергии — 200 FL$", callback_data=f"buy:e|{u_id}")],[InlineKeyboardButton(text="⬆ Лимит 50 — 600 FL$", callback_data=f"buy:l|{u_id}")],[InlineKeyboardButton(text="⬅ Назад", callback_data="back")]]
-    await call.message.edit_text("🛒 <b>Магазин</b>", reply_markup=InlineKeyboardMarkup(inline_keyboard=kb))
+    u = get_user(call.message.chat.id, call.from_user)
+    await call.message.edit_text(f"🛒 <b>Магазин</b>\n\n💰 Баланс: {u['balance']} FL$\n⚡ Энергия: {u['energy']}/{u['energy_limit']}", reply_markup=InlineKeyboardMarkup(inline_keyboard=kb))
 
 @dp.callback_query(F.data.startswith("buy:"))
 async def buy_cmd(call: CallbackQuery):
@@ -425,7 +455,7 @@ async def buy_cmd(call: CallbackQuery):
     add(u['chat_id'], u['user_id'], "balance", -price)
     if t == 'e': update(u['chat_id'], u['user_id'], "energy", min(u['energy'] + 10, u['energy_limit']))
     else: update(u['chat_id'], u['user_id'], "energy_limit", 50)
-    await call.answer("✅ Успешно куплено!")
+    await call.answer(f"✅ Успешно куплено! Баланс: {u['balance'] - price} FL$")
     await shop_menu(call)
 
 # ================== ОСНОВНЫЕ КОМАНДЫ ==================
@@ -434,8 +464,8 @@ async def start(message: Message):
     get_user(message.chat.id, message.from_user)
     await message.answer("🎧 <b>FL ПЕПЕ</b> — твой путь к хитам!", reply_markup=main_kb())
     if WEBAPP_URL and message.chat.type == "private":
-        await message.answer("🐸 Студия в миниаппе", reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(text="🎛 Открыть FL ПЕПЕ", web_app=WebAppInfo(url=WEBAPP_URL))]]))
+        arg = message.text.partition("app_")[2]
+        await message.answer("🐸 Студия в миниаппе", reply_markup=await app_kb(message.chat, arg if arg.lstrip("-").isdigit() else None))
 
 @dp.callback_query(F.data == "back")
 async def back_to_menu(call: CallbackQuery, state: FSMContext):
@@ -446,7 +476,8 @@ async def back_to_menu(call: CallbackQuery, state: FSMContext):
 @dp.callback_query(F.data == "profile")
 async def profile(call: CallbackQuery):
     u = get_user(call.message.chat.id, call.from_user)
-    await call.message.edit_text(f"🎤 <b>Профиль</b>\n👤 {u['name']}\n🎖️ {get_rank(u['popularity'])}\n🏷️ Лейбл: «{u['label'] or 'нет'}»\n\n💰 Баланс: {u['balance']} FL$\n⚡ Энергия: {u['energy']}/{u['energy_limit']}\n⭐ Популярность: {u['popularity']}", reply_markup=back_kb())
+    total = cur.execute("SELECT SUM(popularity-dup_pop) FROM users WHERE user_id=?", (call.from_user.id,)).fetchone()[0]
+    await call.message.edit_text(f"🎤 <b>Профиль</b>\n👤 {u['name']}\n🎖️ {get_rank(u['popularity'])}\n🏷️ Лейбл: «{u['label'] or 'нет'}»\n\n💰 Баланс: {u['balance']} FL$\n⚡ Энергия: {u['energy']}/{u['energy_limit']}\n⭐ Популярность: {u['popularity']}\n🌍 Общая: {total}", reply_markup=back_kb())
 
 @dp.callback_query(F.data == "label")
 async def label_menu(call: CallbackQuery):
