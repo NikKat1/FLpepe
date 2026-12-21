@@ -29,7 +29,7 @@ p{display:flex;justify-content:space-between;gap:10px;padding:5px 0}
 <header class="g" data-go="me"><div><b id="name">…</b><br><small id="rank"></small></div><div id="stat" style="text-align:right"></div></header>
 <section id="tap" class="on"><div id="money">0</div><center id="per"></center><img id="pepe" src="pepe.webp" alt="Тапни Пепе"><div class="g">⚡ <span id="en"></span><div class="bar"><i id="enb"></i></div></div></section>
 <section id="studio"><h2>Студия</h2><div class="g"><input id="title" maxlength="30" placeholder="Название трека"><div class="bar"><i id="prog"></i></div><center id="stage" style="margin-top:8px">Бит, аранж, запись, сведение, обложка</center><button id="rel">🎵 Выпустить трек</button></div><div class="g" id="tracks"></div></section>
-<section id="shop"><h2>Прокачка</h2><button data-buy="c"></button><button data-buy="g"></button><button data-buy="e">⚡ +10 Энергии — 200 FL$</button><button data-buy="l">⬆ Лимит 50 — 600 FL$</button><h2 style="margin-top:18px">Заработок</h2><button data-a="job">💼 Работа</button><button data-a="bonus">💰 Бонус</button><button data-a="income">📈 Доход</button></section>
+<section id="shop"><h2>Прокачка</h2><div class="g" id="bal"></div><button data-buy="c"></button><button data-buy="g"></button><button data-buy="e">⚡ +10 Энергии — 200 FL$</button><button data-buy="l">⬆ Лимит 50 — 600 FL$</button><h2 style="margin-top:18px">Заработок</h2><button data-a="job">💼 Работа</button><button data-a="bonus">💰 Бонус</button><button data-a="income">📈 Доход</button></section>
 <section id="battle"><h2>Баттл-арена</h2><div class="g" id="arena">Случайный соперник, три раунда. Победа даёт +2 ⭐</div><button id="fight">⚔️ В бой за 2 ⚡</button></section>
 <section id="top"><h2>🏆 Топ</h2><div style="display:flex;gap:8px"><button data-top="chat">🏠 Чата</button><button data-top="global">🌍 Глобал</button></div><div class="g" id="list" style="margin-top:10px"></div></section>
 <section id="me"><h2>🎤 Профиль</h2><div class="g" id="prof"></div><input id="label" maxlength="30" placeholder="Название лейбла"><button id="save">✍️ Изменить лейбл</button></section>
@@ -41,11 +41,15 @@ let u,taps=0,sent=0,busy,T,q=Promise.resolve();
 tg.ready();tg.expand();tg.setHeaderColor('#06261a');tg.disableVerticalSwipes?.();
 function toast(m){$('toast').textContent=m;$('toast').classList.add('on');clearTimeout(T);T=setTimeout(()=>$('toast').classList.remove('on'),3500)}
 // запросы идут по очереди, чтобы ответы не перетирали друг друга
-function api(action,data){return q=q.then(async()=>{try{const r=await(await fetch('api',{method:'POST',body:JSON.stringify({initData:tg.initData,action,...data})})).json();if(r.u){u=r.u;draw()}if(r.msg)toast(r.msg);return r}catch{toast('Нет связи, попробуй ещё раз');return{}}})}
-function draw(){const m=u.balance+(taps+sent)*u.click_lvl;$('money').textContent=m.toLocaleString('ru')+' FL$';$('per').textContent='+'+u.click_lvl+' за тап. '+(u.pop_today>=250?'Лимит ⭐ с кликов на сегодня':'До +25 ⭐: '+(100-(u.taps+taps+sent)%100));
+function api(action,data){return q=q.then(async()=>{try{const r=await(await fetch('api',{method:'POST',body:JSON.stringify({initData:tg.initData,chat:new URLSearchParams(location.search).get('chat'),action,...data})})).json();if(r.u){u=r.u;draw()}if(r.msg)toast(r.msg);return r}catch{toast('Нет связи, попробуй ещё раз');return{}}})}
+function draw(){const m=u.balance+(taps+sent)*u.click_lvl;$('money').textContent=m.toLocaleString('ru')+' FL$';$('per').textContent='+'+u.click_lvl+' за тап. '+(!u.left?'Лимит ⭐ с кликов на сегодня':'До +25 ⭐: '+(100-(u.taps+taps+sent)%100));
+$('name').textContent=u.name;$('rank').textContent=u.rank;
+$('stat').innerHTML=`⭐ ${u.popularity} · всего ${u.total}<br><small>⚡ ${u.energy}/${u.energy_limit} · до лимита ⭐ ${u.left}</small>`;
+$('en').textContent=u.energy+'/'+u.energy_limit+' (+1 за 5 мин)';$('enb').style.width=Math.min(100,u.energy/u.energy_limit*100)+'%';
+$('bal').textContent=`💰 Баланс: ${m.toLocaleString('ru')} FL$`;
 all('[data-buy=c]',b=>b.textContent=`🎙 Микрофон ур. ${u.click_lvl}: +1 за тап — ${500*u.click_lvl**2} FL$`);all('[data-buy=g]',b=>b.textContent=`🎛 Аппаратура ур. ${u.gear_lvl}: +10% за трек — ${800*(u.gear_lvl+1)} FL$`);
 $('tracks').innerHTML=u.tracks.map(t=>`<p><span>💿 ${esc(t.title)}</span><b>RZT ${t.rzt}</b></p>`).join('')||'Треков пока нет. Выпусти первый';
-$('prof').innerHTML=`<p>👤 ${esc(u.name)}</p><p>🎖️ ${u.rank}</p><p>🏷️ Лейбл: «${esc(u.label||'нет')}»</p><p>💰 Баланс: ${u.balance} FL$</p><p>⭐ Популярность: ${u.popularity}</p>`}
+$('prof').innerHTML=`<p>👤 ${esc(u.name)}</p><p>🎖️ ${u.rank}</p><p>🏷️ Лейбл: «${esc(u.label||'нет')}»</p><p>💰 Баланс: ${u.balance} FL$</p><p>⭐ В чате: ${u.popularity}</p><p>🌍 Всего: ${u.total}</p>`}
 function go(id){all('section',s=>s.classList.toggle('on',s.id==id));all('nav button',b=>b.classList.toggle('on',b.dataset.go==id));scrollTo(0,0);if(id=='top')top_('chat')}
 async function top_(scope){const r=await api('top',{scope});if(r.top)$('list').innerHTML=r.top.map((t,i)=>`<p><span>${i+1}. ${esc(t.name)}${t.label?' «'+esc(t.label)+'»':''}</span><b>⭐ ${t.popularity}</b></p>`).join('')}
 function flush(){if(!taps)return q;const n=Math.min(taps,100);taps-=n;sent+=n;q=q.then(()=>{sent-=n});return api('tap',{n})}
