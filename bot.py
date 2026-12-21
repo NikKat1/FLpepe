@@ -31,7 +31,7 @@ DB_NAME = os.path.join(DATA_DIR, "flpepe.db")
 if not os.path.exists(DB_NAME) and os.path.exists("flpepe.db"):
     shutil.copy("flpepe.db", DB_NAME)
 DOMAIN = os.getenv("DOMAIN", "").split("://")[-1].strip("/")
-WEBAPP_URL = os.getenv("WEBAPP_URL") or (f"https://{DOMAIN}" if DOMAIN else None)
+WEBAPP_URL = os.getenv("WEBAPP_URL") or (f"https://{DOMAIN}" if DOMAIN else "https://flpepe.bothost.tech")
 
 import webapp.server as webapp
 
@@ -480,7 +480,10 @@ async def bonus_cmd(call: CallbackQuery):
 async def main():
     if WEBAPP_URL:
         await webapp.run(sys.modules[__name__])
-        await bot.set_chat_menu_button(menu_button=MenuButtonWebApp(text="Студия", web_app=WebAppInfo(url=WEBAPP_URL)))
+        try:
+            await bot.set_chat_menu_button(menu_button=MenuButtonWebApp(text="Студия", web_app=WebAppInfo(url=WEBAPP_URL)))
+        except Exception as e:  # сбой сети не должен ронять бота
+            print("Кнопка меню не установлена:", e)
     await dp.start_polling(bot)
 
 if __name__ == "__main__":
