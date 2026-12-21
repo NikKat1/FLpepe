@@ -1,6 +1,7 @@
 import os
 import sys
 import shutil
+import glob
 import asyncio
 import sqlite3
 import time
@@ -28,8 +29,18 @@ if not TOKEN:
 DATA_DIR = os.getenv("DATA_DIR") or ("/app/data" if os.path.isdir("/app/data") else ".")
 os.makedirs(DATA_DIR, exist_ok=True)
 DB_NAME = os.path.join(DATA_DIR, "flpepe.db")
-if not os.path.exists(DB_NAME) and os.path.exists("flpepe.db"):
-    shutil.copy("flpepe.db", DB_NAME)
+def user_count(path):
+    try:
+        with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as c:
+            return c.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+    except sqlite3.Error:
+        return 0
+
+if not user_count(DB_NAME):  # старая база может называться иначе
+    found = [f for d in {DATA_DIR, ".", "data"} for e in ("*.db", "*.sqlite*") for f in glob.glob(os.path.join(d, e))]
+    best = max(found, key=user_count, default=None)
+    if best and user_count(best):
+        shutil.copy(best, DB_NAME)
 DOMAIN = os.getenv("DOMAIN", "").split("://")[-1].strip("/")
 WEBAPP_URL = os.getenv("WEBAPP_URL") or (f"https://{DOMAIN}" if DOMAIN else "https://flpepe.bothost.tech")
 
@@ -66,7 +77,7 @@ def init_db():
     have = {r[1] for r in cur.execute("PRAGMA table_info(users)")}
     new = {"click_lvl": "INTEGER DEFAULT 1", "gear_lvl": "INTEGER DEFAULT 0", "last_bonus": "INTEGER DEFAULT 0",
            "last_tap": "REAL DEFAULT 0", "energy_ts": "INTEGER DEFAULT 0",
-           "taps": "INTEGER DEFAULT 0", "pop_day": "TEXT DEFAULT ''", "pop_today": "INTEGER DEFAULT 0", "dup_pop": "INTEGER DEFAULT 0"}
+           "taps": "INTEGER DEFAULT 0", "pop_day": "TEXT DEFAULT ''", "pop_today": "INTEGER DEFAULT 0", "dup_pop": "INTEGER DEFAULT 0", "last_dick": "TEXT DEFAULT ''"}
     if set(new) - have:
         if not os.path.exists(DB_NAME + ".bak"):
             bak = sqlite3.connect(DB_NAME + ".bak"); con.backup(bak); bak.close()
@@ -75,7 +86,22 @@ def init_db():
     cur.execute("CREATE TABLE IF NOT EXISTS tracks(chat_id INTEGER, user_id INTEGER, title TEXT, rzt INTEGER, ts INTEGER)")
     con.commit()
 
+def columns(table):
+    return [r[1] for r in cur.execute(f"PRAGMA table_info({table})")]
+
+if columns("users") and "chat_id" not in columns("users"):
+    bak = sqlite3.connect(DB_NAME + ".old.bak"); con.backup(bak); bak.close()
+    cur.execute("ALTER TABLE users RENAME TO users_old")
+    con.commit()
 init_db()
+if columns("users_old") and not cur.execute("SELECT 1 FROM users LIMIT 1").fetchone():
+    old = columns("users_old")
+    for col in set(old) - set(columns("users")):
+        cur.execute(f'ALTER TABLE users ADD COLUMN "{col}"')
+    names = ",".join(f'"{c}"' for c in old)
+    cur.execute(f"INSERT OR IGNORE INTO users(chat_id,{names}) SELECT ?,{names} FROM users_old", (TARGET_CHAT_ID,))
+    cur.execute("UPDATE users SET name=COALESCE(name, username, 'Артист')")
+    con.commit()
 
 # ================== УТИЛИТЫ ==================
 def get_rank(popularity: int) -> str:
@@ -204,10 +230,28 @@ async def app_kb(chat, ctx=None):
         btn = InlineKeyboardButton(text="🎛 Открыть FL ПЕПЕ", url=f"https://t.me/{me.username}?{q}")
     return InlineKeyboardMarkup(inline_keyboard=[[btn]])
 
-@dp.message(Command("dick", ignore_case=True))
-async def dick_button(message: Message):
-    if message.chat.type != "private": get_user(message.chat.id, message.from_user)
-    await message.answer("🐸 Студия в миниаппе", reply_markup=await app_kb(message.chat))
+def do_dick(user, chat_id, everywhere=True) -> str:
+    get_user(chat_id, user)
+    uid, today = user.id, str(date.today())
+    mention = f"<b>{clean(user.first_name)}</b>"
+    def stats():
+        rows = cur.execute("SELECT user_id, SUM(popularity-dup_pop) AS p FROM users GROUP BY user_id ORDER BY p DESC").fetchall()
+        return next((i + 1, r['p']) for i, r in enumerate(rows) if r['user_id'] == uid)
+    if cur.execute("SELECT MAX(last_dick) FROM users WHERE user_id=?", (uid,)).fetchone()[0] == today:
+        rank, total = stats()
+        return f"{mention}, ты уже продвигал свой трек сегодня.\n📈 Твоя популярность: <b>{total}</b>.\n🏆 Место в топе: <b>{rank}</b>."
+    growth = randint(20, 42)
+    cur.execute("UPDATE users SET popularity=popularity+?, dup_pop=dup_pop+CASE WHEN chat_id=? THEN 0 ELSE ? END, last_dick=? "
+                "WHERE user_id=?" + ("" if everywhere else " AND chat_id=?"),
+                (growth, chat_id, growth, today, uid) + (() if everywhere else (chat_id,)))
+    con.commit()
+    rank, total = stats()
+    return f"{mention}, прослушивания выросли на <b>{growth}</b>!\n🔥 Общая популярность: <b>{total}</b>.\n🏆 Место: <b>{rank}</b>."
+
+@dp.message(Command("dick", ignore_case=True, ignore_mention=True))
+async def dick_command(message: Message):
+    chat = message.chat
+    await message.reply(do_dick(message.from_user, chat.id), reply_markup=await app_kb(chat))
 
 # ================== КОМАНДА /JOB ==================
 @dp.message(Command("job"))
