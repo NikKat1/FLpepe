@@ -1,11 +1,13 @@
 import os
+import sys
+import shutil
 import asyncio
 import sqlite3
 import time
 from datetime import date
 from random import choice, randint
 from aiogram import Bot, Dispatcher, F
-from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
+from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton, WebAppInfo, MenuButtonWebApp
 from aiogram.filters import Command, StateFilter
 from aiogram.enums import ParseMode
 from aiogram.client.default import DefaultBotProperties
@@ -22,7 +24,16 @@ CHATS_PER_PAGE = 5
 if not TOKEN:
     raise RuntimeError("BOT_TOKEN не задан")
 
-DB_NAME = "flpepe.db"
+# на Bothost постоянная папка — /app/data: всё вне неё может пропасть при деплое
+DATA_DIR = os.getenv("DATA_DIR") or ("/app/data" if os.path.isdir("/app/data") else ".")
+os.makedirs(DATA_DIR, exist_ok=True)
+DB_NAME = os.path.join(DATA_DIR, "flpepe.db")
+if not os.path.exists(DB_NAME) and os.path.exists("flpepe.db"):
+    shutil.copy("flpepe.db", DB_NAME)
+DOMAIN = os.getenv("DOMAIN", "").split("://")[-1].strip("/")
+WEBAPP_URL = os.getenv("WEBAPP_URL") or (f"https://{DOMAIN}" if DOMAIN else None)
+
+import webapp.server as webapp
 
 # ================== СОСТОЯНИЯ ==================
 class AdminStates(StatesGroup):
@@ -52,6 +63,16 @@ def init_db():
         label TEXT DEFAULT '', last_job INTEGER DEFAULT 0, last_income TEXT DEFAULT '',
         PRIMARY KEY (chat_id, user_id)
     )""")
+    have = {r[1] for r in cur.execute("PRAGMA table_info(users)")}
+    new = {"click_lvl": "INTEGER DEFAULT 1", "gear_lvl": "INTEGER DEFAULT 0", "last_bonus": "INTEGER DEFAULT 0",
+           "last_tap": "REAL DEFAULT 0", "energy_ts": "INTEGER DEFAULT 0",
+           "taps": "INTEGER DEFAULT 0", "pop_day": "TEXT DEFAULT ''", "pop_today": "INTEGER DEFAULT 0"}
+    if set(new) - have:
+        if not os.path.exists(DB_NAME + ".bak"):
+            bak = sqlite3.connect(DB_NAME + ".bak"); con.backup(bak); bak.close()
+        for col in set(new) - have:
+            cur.execute(f"ALTER TABLE users ADD COLUMN {col} {new[col]}")
+    cur.execute("CREATE TABLE IF NOT EXISTS tracks(chat_id INTEGER, user_id INTEGER, title TEXT, rzt INTEGER, ts INTEGER)")
     con.commit()
 
 init_db()
@@ -73,7 +94,15 @@ def get_user(chat_id: int, user):
     row = cur.fetchone()
     
     if row:
-        return dict(row)
+        u, now = dict(row), int(time.time())
+        full = u['energy'] >= u['energy_limit'] or not u['energy_ts']
+        gain = 0 if full else (now - u['energy_ts']) // 300
+        ts = now if full else u['energy_ts'] + gain * 300
+        u['energy'] = u['energy'] if full else min(u['energy'] + gain, u['energy_limit'])
+        u['energy_ts'] = ts
+        cur.execute("UPDATE users SET energy=?, energy_ts=? WHERE chat_id=? AND user_id=?", (u['energy'], ts, chat_id, uid))
+        con.commit()
+        return u
     
     cur.execute("INSERT OR IGNORE INTO users(chat_id, user_id, username, name) VALUES(?,?,?,?)", 
                 (chat_id, uid, uname, fname))
@@ -110,6 +139,51 @@ def guard(call: CallbackQuery):
         except: return True
     return True
 
+PHRASES = [
+    "фа Пепе, эта работа на 30 шнейне 💸",
+    "детка ты выглядишь на 5 с плюсом 😍",
+    "опа, у меня тоже есть птички 🐦",
+    "возьми телефон детка, я знаю ты хочешь сделать хит 👀",
+    "красавчик 90 🔥",
+    "Я ТАКОЕ НЕ СЛУШАЮ НО МНЕ ПОНРАВИЛОСЬ",
+    "Пепе тайп бит",
+    "хочу тебя..., я хочу...",
+    "Даже на мой хутор, приезжает кокер 🤔",
+    "ОТКРЫТАЯ ШЛЯПА, УДАРНИК СДЕЛАЛ ПИНАТЬ",
+    "АААААА МАЛЕНЬКИЙ ДИНОЗАВР",
+    "ДАННЫЙ ТЕКСТ БЫЛ ЗАЦЕНЗУРЕН РОСКОМНАДЗОРОМ",
+    "Ш@вка это ты, а нет wawка",
+    "хайпонул",
+    "кекс, компотики 🥰",
+    "кушаю котлетку, меня сильно мажет",
+    "+30,000 IQ. Та я шучу да",
+    "Я в конфетках я в конфеткааах",
+    "Трек недоступен по требованию Роскомнадзора 🚫",
+    "Народный свэг",
+    "Заиграл бассок в 9 классе",
+    "С#ська, п#ська, Киска, ж#па, — перечислятор Heronwater"
+]
+
+def do_job(u) -> str:
+    now = int(time.time())
+    if now - u['last_job'] < 1800:
+        return f"⏳ Ты уже работал! Приходи через {(1800 - (now - u['last_job'])) // 60} мин."
+    pop = randint(3, 7)
+    cur.execute("UPDATE users SET last_job=?, popularity=popularity+? WHERE chat_id=? AND user_id=?",
+                (now, pop, u['chat_id'], u['user_id']))
+    con.commit()
+    return f"{choice(PHRASES)}\n\n⭐ Популярность: +{pop}\n📈 Всего популярности: {u['popularity'] + pop}"
+
+def clean(text) -> str:
+    return "".join(c for c in (text or "") if c not in "<>&").strip()[:30]
+
+def do_bonus(u) -> str:
+    left = 3600 - (int(time.time()) - u['last_bonus'])
+    if left > 0: return f"⏳ Бонус через {left // 60 + 1} мин."
+    add(u['chat_id'], u['user_id'], "balance", 150)
+    update(u['chat_id'], u['user_id'], "last_bonus", int(time.time()))
+    return "💰 Бонус +150 FL$"
+
 # ================== КОМАНДА /JOB ==================
 @dp.message(Command("job"))
 async def job_command(message: Message):
@@ -119,50 +193,7 @@ async def job_command(message: Message):
     # Использование from_user.id гарантирует начисление человеку, а не группе
     u_id = message.from_user.id
     u = get_user(TARGET_CHAT_ID, message.from_user)
-    now = int(time.time())
-    
-    if now - u['last_job'] < 1800:
-        remaining = (1800 - (now - u['last_job'])) // 60
-        return await message.reply(f"⏳ Ты уже работал! Приходи через {remaining} мин.")
-    
-    phrases = [
-        "фа Пепе, эта работа на 30 шнейне 💸",
-        "детка ты выглядишь на 5 с плюсом 😍",
-        "опа, у меня тоже есть птички 🐦",
-        "возьми телефон детка, я знаю ты хочешь сделать хит 👀",
-        "красавчик 90 🔥",
-        "Я ТАКОЕ НЕ СЛУШАЮ НО МНЕ ПОНРАВИЛОСЬ",
-        "Пепе тайп бит",
-        "хочу тебя..., я хочу...",
-        "Даже на мой хутор, приезжает кокер 🤔",
-        "ОТКРЫТАЯ ШЛЯПА, УДАРНИК СДЕЛАЛ ПИНАТЬ",
-        "АААААА МАЛЕНЬКИЙ ДИНОЗАВР",
-        "ДАННЫЙ ТЕКСТ БЫЛ ЗАЦЕНЗУРЕН РОСКОМНАДЗОРОМ",
-        "Ш@вка это ты, а нет wawка",
-        "хайпонул",
-        "кекс, компотики 🥰",
-        "кушаю котлетку, меня сильно мажет",
-        "+30,000 IQ. Та я шучу да",
-        "Я в конфетках я в конфеткааах",
-        "Трек недоступен по требованию Роскомнадзора 🚫",
-        "Народный свэг",
-        "Заиграл бассок в 9 классе",
-        "С#ська, п#ська, Киска, ж#па, — перечислятор Heronwater"
-    ]
-    
-    random_pop = randint(3, 7)
-    cur.execute("UPDATE users SET last_job=?, popularity=popularity+? WHERE chat_id=? AND user_id=?", 
-                (now, random_pop, TARGET_CHAT_ID, u_id))
-    con.commit()
-    
-    cur.execute("SELECT popularity FROM users WHERE chat_id=? AND user_id=?", (TARGET_CHAT_ID, u_id))
-    total_pop = cur.fetchone()[0]
-    
-    await message.answer(
-        f"{choice(phrases)}\n\n"
-        f"⭐ Популярность: +{random_pop}\n"
-        f"📈 Всего популярности: {total_pop}"
-    )
+    await message.answer(do_job(u))
 
 # ================== АДМИН-КОМАНДЫ (SETNAME, GIVEPOP) ==================
 
@@ -402,6 +433,9 @@ async def buy_cmd(call: CallbackQuery):
 async def start(message: Message):
     get_user(message.chat.id, message.from_user)
     await message.answer("🎧 <b>FL ПЕПЕ</b> — твой путь к хитам!", reply_markup=main_kb())
+    if WEBAPP_URL and message.chat.type == "private":
+        await message.answer("🐸 Студия в миниаппе", reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="🎛 Открыть FL ПЕПЕ", web_app=WebAppInfo(url=WEBAPP_URL))]]))
 
 @dp.callback_query(F.data == "back")
 async def back_to_menu(call: CallbackQuery, state: FSMContext):
@@ -427,9 +461,9 @@ async def ed_l(call: CallbackQuery, state: FSMContext):
 
 @dp.message(UserStates.waiting_for_label_name)
 async def proc_lbl(message: Message, state: FSMContext):
-    update(TARGET_CHAT_ID, message.from_user.id, "label", message.text[:30])
+    update(TARGET_CHAT_ID, message.from_user.id, "label", clean(message.text))
     await state.clear()
-    await message.answer(f"✅ Теперь твой лейбл: <b>«{message.text[:30]}»</b>", reply_markup=main_kb())
+    await message.answer(f"✅ Теперь твой лейбл: <b>«{clean(message.text)}»</b>", reply_markup=main_kb())
 
 @dp.callback_query(F.data == "income")
 async def get_income(call: CallbackQuery):
@@ -441,10 +475,12 @@ async def get_income(call: CallbackQuery):
 
 @dp.callback_query(F.data == "bonus")
 async def bonus_cmd(call: CallbackQuery):
-    add(call.message.chat.id, call.from_user.id, "balance", 150)
-    await call.answer("💰 Бонус +150 FL$")
+    await call.answer(do_bonus(get_user(call.message.chat.id, call.from_user)))
 
 async def main():
+    if WEBAPP_URL:
+        await webapp.run(sys.modules[__name__])
+        await bot.set_chat_menu_button(menu_button=MenuButtonWebApp(text="Студия", web_app=WebAppInfo(url=WEBAPP_URL)))
     await dp.start_polling(bot)
 
 if __name__ == "__main__":
