@@ -28,7 +28,7 @@ p{display:flex;justify-content:space-between;gap:10px;padding:5px 0}
 <i class="b"></i><i class="b"></i><div id="toast" class="g"></div>
 <header class="g" data-go="me"><div><b id="name">…</b><br><small id="rank"></small></div><div id="stat" style="text-align:right"></div></header>
 <section id="tap" class="on"><div id="money">0</div><center id="per"></center><img id="pepe" src="pepe.webp" alt="Тапни Пепе"><div class="g">⚡ <span id="en"></span><div class="bar"><i id="enb"></i></div></div></section>
-<section id="studio"><h2>Студия</h2><div class="g"><input id="title" maxlength="30" placeholder="Название трека"><div class="bar"><i id="prog"></i></div><center id="stage" style="margin-top:8px">Бит, аранж, запись, сведение, обложка</center><button id="rel">🎵 Выпустить трек</button></div><div class="g" id="tracks"></div></section>
+<section id="studio"><h2>Студия</h2><div class="g"><input id="title" maxlength="30" placeholder="Название трека"><div class="bar"><i id="prog"></i></div><center id="stage" style="margin-top:8px">Бит, аранж, запись, сведение, обложка</center><button id="rel">🎵 Выпустить трек</button></div><button data-a="dick" style="margin:0 0 10px">📈 Продвинуть трек (раз в день)</button><div class="g" id="tracks"></div></section>
 <section id="shop"><h2>Прокачка</h2><div class="g" id="bal"></div><button data-buy="c"></button><button data-buy="g"></button><button data-buy="e">⚡ +10 Энергии — 200 FL$</button><button data-buy="l">⬆ Лимит 50 — 600 FL$</button><h2 style="margin-top:18px">Заработок</h2><button data-a="job">💼 Работа</button><button data-a="bonus">💰 Бонус</button><button data-a="income">📈 Доход</button></section>
 <section id="battle"><h2>Баттл-арена</h2><div class="g" id="arena">Случайный соперник, три раунда. Победа даёт +2 ⭐</div><button id="fight">⚔️ В бой за 2 ⚡</button></section>
 <section id="top"><h2>🏆 Топ</h2><div style="display:flex;gap:8px"><button data-top="chat">🏠 Чата</button><button data-top="global">🌍 Глобал</button></div><div class="g" id="list" style="margin-top:10px"></div></section>
@@ -41,8 +41,8 @@ let u,taps=0,sent=0,busy,T,q=Promise.resolve();
 tg.ready();tg.expand();tg.setHeaderColor('#06261a');tg.disableVerticalSwipes?.();
 function toast(m){$('toast').textContent=m;$('toast').classList.add('on');clearTimeout(T);T=setTimeout(()=>$('toast').classList.remove('on'),3500)}
 // запросы идут по очереди, чтобы ответы не перетирали друг друга
-function api(action,data){return q=q.then(async()=>{try{const r=await(await fetch('api',{method:'POST',body:JSON.stringify({initData:tg.initData,chat:new URLSearchParams(location.search).get('chat'),action,...data})})).json();if(r.u){u=r.u;draw()}if(r.msg)toast(r.msg);return r}catch{toast('Нет связи, попробуй ещё раз');return{}}})}
-function draw(){const m=u.balance+(taps+sent)*u.click_lvl;$('money').textContent=m.toLocaleString('ru')+' FL$';$('per').textContent='+'+u.click_lvl+' за тап. '+(!u.left?'Лимит ⭐ с кликов на сегодня':'До +25 ⭐: '+(100-(u.taps+taps+sent)%100));
+function api(action,data){return q=q.then(async()=>{try{const r=await(await fetch('api',{method:'POST',body:JSON.stringify({initData:tg.initData,chat:new URLSearchParams(location.search).get('chat'),action,...data})})).json();if(action=='tap'){sent-=data.n;if(!r.u)taps+=data.n}if(r.u){u=r.u;draw()}if(r.msg)toast(r.msg);return r}catch{if(action=='tap'){sent-=data.n;taps+=data.n}toast('Нет связи, попробуй ещё раз');return{}}})}
+function draw(){const m=u.balance+(taps+sent)*u.click_lvl;$('money').textContent=m.toLocaleString('ru')+' FL$';$('per').textContent='+'+u.click_lvl+' за тап. '+'С кликов сегодня: '+Math.min(250,u.pop_today+Math.floor((u.taps+taps+sent)/4)-Math.floor(u.taps/4))+'/250 ⭐';
 $('name').textContent=u.name;$('rank').textContent=u.rank;
 $('stat').innerHTML=`⭐ ${u.popularity} · всего ${u.total}<br><small>⚡ ${u.energy}/${u.energy_limit} · до лимита ⭐ ${u.left}</small>`;
 $('en').textContent=u.energy+'/'+u.energy_limit+' (+1 за 5 мин)';$('enb').style.width=Math.min(100,u.energy/u.energy_limit*100)+'%';
@@ -52,7 +52,7 @@ $('tracks').innerHTML=u.tracks.map(t=>`<p><span>💿 ${esc(t.title)}</span><b>RZ
 $('prof').innerHTML=`<p>👤 ${esc(u.name)}</p><p>🎖️ ${u.rank}</p><p>🏷️ Лейбл: «${esc(u.label||'нет')}»</p><p>💰 Баланс: ${u.balance} FL$</p><p>⭐ В чате: ${u.popularity}</p><p>🌍 Всего: ${u.total}</p>`}
 function go(id){all('section',s=>s.classList.toggle('on',s.id==id));all('nav button',b=>b.classList.toggle('on',b.dataset.go==id));scrollTo(0,0);if(id=='top')top_('chat')}
 async function top_(scope){const r=await api('top',{scope});if(r.top)$('list').innerHTML=r.top.map((t,i)=>`<p><span>${i+1}. ${esc(t.name)}${t.label?' «'+esc(t.label)+'»':''}</span><b>⭐ ${t.popularity}</b></p>`).join('')}
-function flush(){if(!taps)return q;const n=Math.min(taps,100);taps-=n;sent+=n;q=q.then(()=>{sent-=n});return api('tap',{n})}
+function flush(){if(!taps)return q;const n=taps;taps=0;sent+=n;return api('tap',{n})}
 setInterval(flush,1500);document.addEventListener('visibilitychange',flush);
 $('pepe').onpointerdown=e=>{if(!u)return;taps++;draw();tg.HapticFeedback?.impactOccurred('light');const p=$('pepe');p.style.transform='scale(.92)';setTimeout(()=>p.style.transform='',90);const s=document.createElement('span');s.className='p';s.textContent='+'+u.click_lvl;s.style.cssText=`left:${e.clientX-12}px;top:${e.clientY-30}px`;document.body.append(s);setTimeout(()=>s.remove(),700)};
 all('[data-go]',b=>b.onclick=()=>go(b.dataset.go));all('[data-top]',b=>b.onclick=()=>top_(b.dataset.top));

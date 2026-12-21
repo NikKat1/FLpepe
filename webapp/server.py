@@ -8,7 +8,7 @@ DIR = Path(__file__).parent
 DAY_LIMIT = 250  # ⭐ в день с кликов
 
 # общие для всех аккаунтов игрока
-SYNC = ("click_lvl", "gear_lvl", "energy_limit", "taps", "last_tap", "last_job", "last_bonus", "last_income")
+SYNC = ("click_lvl", "gear_lvl", "energy_limit", "taps", "last_tap", "last_job", "last_bonus", "last_income", "last_dick")
 
 def act(b, user, d, chat=None):
     uid, group = user.id, bool(chat)
@@ -39,11 +39,11 @@ def one(b, user, d, chat, group):
     today = str(b.date.today())
     if a == "tap":
         now = time.time()
-        n = max(0, min(int(d.get("n", 0)), int((now - u["last_tap"]) * 20), 100))
+        n = max(0, min(int(d.get("n", 0)), 100000))  # без лимита кликов, только защита от переполнения
         if n:
             total = u["taps"] + n
             had = u["pop_today"] if u["pop_day"] == today else 0
-            gain = max(0, min((total // 100 - u["taps"] // 100) * 25, DAY_LIMIT - had))
+            gain = max(0, min(total // 4 - u["taps"] // 4, DAY_LIMIT - had))
             b.add(chat, uid, "balance", n * u["click_lvl"]); b.add(chat, uid, "popularity", gain)
             for k, v in (("taps", total), ("last_tap", now), ("pop_day", today), ("pop_today", had + gain)):
                 b.update(chat, uid, k, v)
@@ -66,6 +66,7 @@ def one(b, user, d, chat, group):
             elif item == "l": b.update(chat, uid, "energy_limit", 50)
             else: b.add(chat, uid, "click_lvl" if item == "c" else "gear_lvl", 1)
             out["msg"] = f"✅ Успешно куплено! Баланс: {u['balance'] - price} FL$"
+    elif a == "dick": out["msg"] = b.do_dick(user, chat, False).replace("<b>", "").replace("</b>", "")
     elif a == "job": out["msg"] = b.do_job(u)
     elif a == "bonus": out["msg"] = b.do_bonus(u)
     elif a == "income":
